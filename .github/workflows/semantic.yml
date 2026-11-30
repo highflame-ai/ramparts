@@ -7,7 +7,7 @@ env:
   AUTHORIZED_BRANCH: main
   DEVOPS_REPO: "highflame-cloud"
   DEVOPS_BRANCH: "main"
-  RELEASE_ASSETS: "Cargo.toml,common/Cargo.toml"
+  RELEASE_ASSETS: "Cargo.toml,common/Cargo.toml,Cargo.lock"
   UPDATE_VERSION_SCRIPT: "./update-version.sh"
   NODE_VER: 22
 

@@ -57,6 +57,22 @@ jobs:
             fi
           done
 
+          PIN=$(grep -m1 '^ramparts-common = ' Cargo.toml | sed 's/.*version = "\([^"]*\)".*/\1/')
+          echo "ramparts-common dependency: $PIN"
+          if [[ "$PIN" != "$RELEASE_VERSION" ]]; then
+            echo "::error::ramparts-common dependency version mismatch: expected $RELEASE_VERSION, got $PIN"
+            exit 1
+          fi
+
+          for crate in ramparts ramparts-common; do
+            LOCKED=$(grep -A1 "^name = \"$crate\"$" Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+            echo "Cargo.lock $crate: $LOCKED"
+            if [[ "$LOCKED" != "$RELEASE_VERSION" ]]; then
+              echo "::error::Cargo.lock $crate version mismatch: expected $RELEASE_VERSION, got $LOCKED"
+              exit 1
+            fi
+          done
+
           echo "All versions match: $RELEASE_VERSION"
 
       - name: Check Cargo.toml
