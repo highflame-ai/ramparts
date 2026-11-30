@@ -67,4 +67,30 @@ for f in Cargo.toml common/Cargo.toml; do
   echo "Stamped $f -> $actual"
 done
 
+# The root crate's pin on ramparts-common is what `cargo publish` writes into
+# the published manifest, so it has to match the new version too.
+sed -i.bak "/^ramparts-common = /s|version = \"[^\"]*\"|version = \"$VERSION\"|" Cargo.toml
+rm -f Cargo.toml.bak
+pin="$(grep -m1 '^ramparts-common = ' Cargo.toml | sed 's/.*version = "\([^"]*\)".*/\1/')"
+if [[ "$pin" != "$VERSION" ]]; then
+  echo "Error: ramparts-common dependency did not update to $VERSION (got: $pin)" >&2
+  exit 1
+fi
+echo "Stamped ramparts-common dependency -> $pin"
+
+# Cargo.lock records both workspace crates' versions.
+sed -i.bak \
+  -e "/^name = \"ramparts\"$/{n;s/^version = \".*\"/version = \"$VERSION\"/;}" \
+  -e "/^name = \"ramparts-common\"$/{n;s/^version = \".*\"/version = \"$VERSION\"/;}" \
+  Cargo.lock
+rm -f Cargo.lock.bak
+for crate in ramparts ramparts-common; do
+  locked="$(grep -A1 "^name = \"$crate\"$" Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')"
+  if [[ "$locked" != "$VERSION" ]]; then
+    echo "Error: Cargo.lock $crate did not update to $VERSION (got: $locked)" >&2
+    exit 1
+  fi
+  echo "Stamped Cargo.lock $crate -> $locked"
+done
+
 echo "All files updated to version $VERSION"
