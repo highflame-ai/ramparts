@@ -40,7 +40,13 @@ fn scan_from_elsewhere(rules_dir: Option<&Path>) -> Output {
 }
 
 fn rule_names(out: &Output) -> Vec<String> {
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout must be JSON");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout must be JSON ({e}); exit {:?}, stderr: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
     json["yara_results"]
         .as_array()
         .map(|a| {

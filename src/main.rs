@@ -931,7 +931,9 @@ async fn handle_skills_scan_command(
         scan_data.resources = std::mem::take(&mut bundle_resources);
         // Resolve rules the same way MCP scans do. A bare "rules" path only
         // worked from the source checkout and loaded 0 rules elsewhere (#166).
-        if let Some((_, yara)) = scanner::load_pre_scan_rules() {
+        if let Some(yara) =
+            scanner::resolve_rules_dir_or_warn().and_then(|d| scanner::load_pre_scan_rules(&d))
+        {
             let mut chain = scanner::ScannerChain::new();
             chain.add(Box::new(yara));
             chain.run_pre_scan(&mut scan_data);
@@ -942,7 +944,7 @@ async fn handle_skills_scan_command(
             // `target_type == "prompt"`, so without this rewrite
             // bundled-script findings would be invisible in the
             // default output. The match is scoped to the bundle
-            // names we resolved during parsing — non-bundle
+            // names we resolved during parsing; non-bundle
             // resource findings (a future caller might surface
             // them through the same scratch) stay resource-typed
             // and aren't silently absorbed.
@@ -958,7 +960,7 @@ async fn handle_skills_scan_command(
             // `target_type` is a 3-value enum in `types.rs:37`
             // (`tool` / `prompt` / `resource`), and the renderers
             // in `utils.rs:200,806,882` filter on `"prompt"` to
-            // pick up skill findings — rewriting to anything else
+            // pick up skill findings; rewriting to anything else
             // would make these findings invisible in terminal /
             // JSON / markdown report output.
             for finding in scan_data.yara_results.iter_mut() {

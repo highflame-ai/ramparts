@@ -176,13 +176,12 @@ pub fn resolve_rules_dir() -> Option<std::path::PathBuf> {
     candidates.into_iter().find(|dir| dir.join("pre").is_dir())
 }
 
-/// Resolve the rules directory and load the pre-scan YARA rules from it.
+/// Resolve the rules directory, warning loudly when none is found.
 ///
 /// Shared by every scan mode so none of them falls back to a cwd-relative
-/// path. Warns when no directory is found or it compiles 0 rules: an empty
-/// rule set matches nothing and would otherwise read as a clean scan.
-/// Returns `None` when there is nothing to scan with.
-pub fn load_pre_scan_rules() -> Option<(String, YaraScanner)> {
+/// path on its own. With no rules, detection is off and would otherwise
+/// read as a clean scan.
+pub fn resolve_rules_dir_or_warn() -> Option<String> {
     let Some(dir) = resolve_rules_dir() else {
         warn!(
             "No YARA rules directory found. Pattern-based detection is DISABLED for \
@@ -193,22 +192,33 @@ pub fn load_pre_scan_rules() -> Option<(String, YaraScanner)> {
     };
     let rules_dir = dir.to_string_lossy().to_string();
     debug!("Using YARA rules directory: {}", rules_dir);
+    Some(rules_dir)
+}
 
-    match YaraScanner::new(&rules_dir, ScanPhase::PreScan) {
-        Ok(pre_cap) if pre_cap.rule_count() == 0 => {
-            warn!(
-                "YARA pre-scan directory '{}/pre' compiled 0 rules. Pattern \
-                 scanning is DISABLED for this run.",
-                rules_dir
-            );
-            None
-        }
+/// Load the pre-scan YARA rules from `rules_dir`. Warns when they compile
+/// to 0 rules (an empty set matches nothing) but still returns the scanner,
+/// so the report keeps its "0 rules executed" summary. `None` on error.
+pub fn load_pre_scan_rules(rules_dir: &str) -> Option<YaraScanner> {
+    match YaraScanner::new(rules_dir, ScanPhase::PreScan) {
         Ok(pre_cap) => {
-            debug!("{}", messages::YARA_PRE_SCAN_LOADED);
-            Some((rules_dir, pre_cap))
+            if pre_cap.rule_count() == 0 {
+                warn!(
+                    "YARA pre-scan directory '{}/pre' compiled 0 rules. Pattern \
+                     scanning is DISABLED for this run.",
+                    rules_dir
+                );
+            } else {
+                debug!("{}", messages::YARA_PRE_SCAN_LOADED);
+            }
+            Some(pre_cap)
         }
         Err(e) => {
-            warn!("{}: {}", messages::YARA_PRE_SCAN_FAILED, e);
+            warn!(
+                "{} from '{}': {}",
+                messages::YARA_PRE_SCAN_FAILED,
+                rules_dir,
+                e
+            );
             None
         }
     }
@@ -1165,8 +1175,12 @@ impl MCPScanner {
 
         // Resolve the rules directory rather than assuming the working
         // directory holds one, and be loud when nothing is found.
-        if let Some((rules_dir, pre_cap)) = load_pre_scan_rules() {
-            middleware_chain.add(Box::new(pre_cap));
+        if let Some(rules_dir) = resolve_rules_dir_or_warn() {
+            // Pre and post load independently: a broken pre set must not
+            // silently drop the post phase too.
+            if let Some(pre_cap) = load_pre_scan_rules(&rules_dir) {
+                middleware_chain.add(Box::new(pre_cap));
+            }
 
             // Only register the post-scan phase when post rules exist.
             // Registering it unconditionally made every report carry a
