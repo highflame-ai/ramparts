@@ -918,7 +918,6 @@ async fn handle_skills_scan_command(
     // / capability-inflation rules ported from upstream.
     #[cfg(feature = "yara-x-scanning")]
     {
-        use scanner::ScanPhase;
         let mut scan_data = scanner::ScanData::new();
         // Move the prompts into scan_data to avoid cloning the body of
         // every skill (large skill repos can have hundreds of files);
@@ -930,58 +929,54 @@ async fn handle_skills_scan_command(
         // (would bloat JSON output with kilobytes of raw script source
         // and trigger the wrong "Resource Security" assessment line).
         scan_data.resources = std::mem::take(&mut bundle_resources);
-        match scanner::YaraScanner::new("rules", ScanPhase::PreScan) {
-            Ok(yara) => {
-                let mut chain = scanner::ScannerChain::new();
-                chain.add(Box::new(yara));
-                chain.run_pre_scan(&mut scan_data);
-                // Rewrite resource-typed findings whose target_name is
-                // a synthetic bundle resource (`<bundle_name>/...`) to
-                // prompt-typed. The terminal renderer
-                // (`print_skill_table_result`) filters yara_results to
-                // `target_type == "prompt"`, so without this rewrite
-                // bundled-script findings would be invisible in the
-                // default output. The match is scoped to the bundle
-                // names we resolved during parsing — non-bundle
-                // resource findings (a future caller might surface
-                // them through the same scratch) stay resource-typed
-                // and aren't silently absorbed.
-                // O(N) using `split_once` to extract the bundle name
-                // in one pass and a single HashSet lookup, rather than
-                // the previous O(N x M) where M was the number of
-                // bundle names. Synthetic resource names are always
-                // shaped `<bundle>/<subdir>/<file>` (see
-                // `skills::walk_bundle_subdir`), so the slash is
-                // guaranteed if the finding came from a bundle.
-                //
-                // The rewrite target stays `"prompt"` (NOT `"member"`).
-                // `target_type` is a 3-value enum in `types.rs:37`
-                // (`tool` / `prompt` / `resource`), and the renderers
-                // in `utils.rs:200,806,882` filter on `"prompt"` to
-                // pick up skill findings — rewriting to anything else
-                // would make these findings invisible in terminal /
-                // JSON / markdown report output.
-                for finding in scan_data.yara_results.iter_mut() {
-                    if finding.target_type != "resource" {
-                        continue;
-                    }
-                    let Some((bundle_name, _)) = finding.target_name.split_once('/') else {
-                        continue;
-                    };
-                    if bundle_prompt_names.contains(bundle_name) {
-                        finding.target_type = "prompt".to_string();
-                    }
+        // Resolve rules the same way MCP scans do. A bare "rules" path only
+        // worked from the source checkout and loaded 0 rules elsewhere (#166).
+        if let Some(yara) =
+            scanner::resolve_rules_dir_or_warn().and_then(|d| scanner::load_pre_scan_rules(&d))
+        {
+            let mut chain = scanner::ScannerChain::new();
+            chain.add(Box::new(yara));
+            chain.run_pre_scan(&mut scan_data);
+            // Rewrite resource-typed findings whose target_name is
+            // a synthetic bundle resource (`<bundle_name>/...`) to
+            // prompt-typed. The terminal renderer
+            // (`print_skill_table_result`) filters yara_results to
+            // `target_type == "prompt"`, so without this rewrite
+            // bundled-script findings would be invisible in the
+            // default output. The match is scoped to the bundle
+            // names we resolved during parsing; non-bundle
+            // resource findings (a future caller might surface
+            // them through the same scratch) stay resource-typed
+            // and aren't silently absorbed.
+            // O(N) using `split_once` to extract the bundle name
+            // in one pass and a single HashSet lookup, rather than
+            // the previous O(N x M) where M was the number of
+            // bundle names. Synthetic resource names are always
+            // shaped `<bundle>/<subdir>/<file>` (see
+            // `skills::walk_bundle_subdir`), so the slash is
+            // guaranteed if the finding came from a bundle.
+            //
+            // The rewrite target stays `"prompt"` (NOT `"member"`).
+            // `target_type` is a 3-value enum in `types.rs:37`
+            // (`tool` / `prompt` / `resource`), and the renderers
+            // in `utils.rs:200,806,882` filter on `"prompt"` to
+            // pick up skill findings; rewriting to anything else
+            // would make these findings invisible in terminal /
+            // JSON / markdown report output.
+            for finding in scan_data.yara_results.iter_mut() {
+                if finding.target_type != "resource" {
+                    continue;
                 }
-                result
-                    .yara_results
-                    .extend(std::mem::take(&mut scan_data.yara_results));
+                let Some((bundle_name, _)) = finding.target_name.split_once('/') else {
+                    continue;
+                };
+                if bundle_prompt_names.contains(bundle_name) {
+                    finding.target_type = "prompt".to_string();
+                }
             }
-            Err(e) => {
-                // Surface this loudly: a missing or unreadable rules
-                // directory means half the scanner's coverage silently
-                // doesn't run, which would mask findings.
-                warn!("Skipping YARA pre-scan for skills (rules dir unreadable): {e}");
-            }
+            result
+                .yara_results
+                .extend(std::mem::take(&mut scan_data.yara_results));
         }
         result.prompts = std::mem::take(&mut scan_data.prompts);
         // Discard scan_data.resources — synthetic, intermediate only.
