@@ -17,7 +17,7 @@ license = "Apache-2.0"
 repository = "https://github.com/highflame-ai/ramparts"
 keywords = ["mcp", "scanner", "skills", "llm", "security"]
 categories = ["command-line-utilities", "development-tools::testing"]
-include = ["src/**/*", "LICENSE", "README.md", "build.rs"]
+include = ["src/**/*", "rules/**/*.yar", "LICENSE", "README.md", "build.rs"]
 
 # NOTE: A previous `[package.metadata.release]` block configured
 # `cargo-release` here (with `tag-name = "v{version}"`). It's been

@@ -184,6 +184,9 @@ impl rmcp::ServerHandler for RampartsMcpServer {
 
 /// Run the MCP server over stdio transport.
 pub async fn run_stdio_server() -> Result<(), Box<dyn std::error::Error>> {
+    // Fail at startup on a bad rules folder; `RampartsMcpServer::new` would
+    // otherwise panic on it.
+    crate::scanner::load_threat_rules()?;
     let handler = RampartsMcpServer::new(false);
     let service = handler.serve(stdio()).await?;
     service.waiting().await?;
@@ -208,6 +211,9 @@ pub async fn run_streamable_http_server(
     use axum::Router;
     use tower::ServiceBuilder;
 
+    // Fail before binding on a bad rules folder; the per-session factory
+    // below would otherwise panic on it.
+    crate::scanner::load_threat_rules()?;
     let bind = crate::net_policy::resolve_bind(host, port).await?;
     // Tool calls now come from network callers: the scanner refuses
     // local-process targets from here on.

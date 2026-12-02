@@ -18,7 +18,7 @@ Ramparts looks for 11+ different types of security issues, from the obvious (lik
 
 Here's what it catches: **Tool Poisoning** when tools lie about what they do, **Path Traversal** attacks like `../../../etc/passwd`, **Command Injection** where user input could execute system commands, **SQL Injection** vulnerabilities, **Cross-Origin Escalation** when tools span multiple domains unsafely, **Secret Leakage** of API keys and tokens, **Authentication Bypass** issues, **Prompt Injection** that could fool AI safety measures, **PII Leakage**, **Privilege Escalation**, and **Data Exfiltration** risks.
 
-The cool thing is you can tune the scanning based on what you care about. If you only care about tool definitions in CI, scope the scan with `--only tools`. Working in a regulated environment? Create custom YARA rules for your specific compliance requirements (drop them in the `rules/` directory).
+The cool thing is you can tune the scanning based on what you care about. If you only care about tool definitions in CI, scope the scan with `--only tools`. Working in a regulated environment? Create custom YARA rules for your specific compliance requirements (put them in a folder and pass it with `--rules-dir`).
 
 ```bash
 # Only scan tool definitions, skip prompts and resources
@@ -83,9 +83,9 @@ Under the hood, Ramparts uses YARA-X rules to catch security patterns that stati
 }
 ```
 
-But here's where it gets interesting for your specific environment—you can write custom rules for your organization's unique security requirements. Maybe you have internal APIs that should never be exposed, or specific secret formats that need detection. Just drop your `.yar` files in the `rules/` directory and Ramparts will pick them up automatically.
+But here's where it gets interesting for your specific environment, you can write custom rules for your organization's unique security requirements. Maybe you have internal APIs that should never be exposed, or specific secret formats that need detection. Put your `.yar` files in a folder's `pre/` directory and pass it with `--rules-dir` (or `RAMPARTS_RULES_DIR`). That folder replaces the built-in rules, so copy the defaults in if you want to keep them.
 
-The best part? Rules hot-reload, so you can iterate on your security policies without restarting anything. It's all pure Rust under the hood, so there are no system dependencies to manage.
+Rules are loaded once when Ramparts starts, so restart a long-running server after editing them. It's all pure Rust under the hood, so there are no system dependencies to manage.
 
 ## Developer Interfaces
 

@@ -117,7 +117,6 @@ FROM runtime-base
 
 WORKDIR /app
 COPY --from=builder /app/target/release/ramparts /app/
-COPY --from=builder /app/rules /app/rules
 
 # Default: run as MCP stdio server (MCP Toolkit/hosts connect over stdio)
 ENTRYPOINT ["/app/ramparts", "mcp-stdio"]

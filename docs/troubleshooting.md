@@ -378,25 +378,20 @@ echo "llm:\n  api_key: \"$OPENAI_API_KEY\"" >> ramparts.yaml
 
 ### Rule Loading Problems
 
-**Issue: YARA rules not loading**
+**Issue: custom YARA rules not loading**
 ```bash
-error: Failed to load YARA pre-scan scanner
+error: Rules folder '<path>' has no pre/ directory
 ```
+
+The built-in rules need no setup. This error means the folder named with `--rules-dir` or `RAMPARTS_RULES_DIR` is wrong.
 
 **Solutions:**
 ```bash
-# Check rules directory exists
-ls -la rules/pre/
+# The folder must hold .yar files in pre/
+ls "$RAMPARTS_RULES_DIR"/pre/*.yar
 
-# Verify rule files
-ls rules/pre/*.yar
-
-# Check file permissions
-chmod 644 rules/pre/*.yar
-
-# Test with YARA disabled
-echo "scanner:\n  enable_yara: false" > test-config.yaml
-ramparts scan <url> --config test-config.yaml
+# Or unset it to use the built-in rules
+unset RAMPARTS_RULES_DIR
 ```
 
 **Issue: Rule syntax errors**
@@ -407,7 +402,7 @@ error: Failed to compile YARA rule
 **Solutions:**
 ```bash
 # Check rule syntax
-cat rules/pre/custom_rule.yar
+cat my-rules/pre/custom_rule.yar
 
 # Validate escaping (especially { characters)
 # Bad:  $pattern = /interface{}/
@@ -428,7 +423,7 @@ cat rules/pre/custom_rule.yar
 ramparts scan <url> --config <(echo "scanner:\n  enable_yara: false")
 
 # Optimize rules (remove complex regex)
-# Reduce number of rules in rules/pre/
+# Reduce the number of rules in your --rules-dir folder's pre/
 
 # Install without YARA-X
 cargo install ramparts --no-default-features --force
@@ -444,10 +439,10 @@ cargo install ramparts --no-default-features --force
 **Solutions:**
 ```bash
 # Check rule syntax
-yara-x rules/pre/custom.yar test_file  # If yara-x CLI available
+yara-x my-rules/pre/custom.yar test_file  # If yara-x CLI available
 
 # Verify rule placement
-ls rules/pre/  # Should contain .yar files
+ls my-rules/pre/  # Should contain .yar files
 
 # Test rule logic
 echo "test content" | grep -E "your_pattern"

@@ -110,6 +110,12 @@ struct Cli {
     /// printed to stdout; the failure message goes to stderr.
     #[arg(long, global = true, value_enum, value_name = "SEVERITY")]
     fail_on_findings: Option<FailOn>,
+
+    /// Use YARA rules from this folder instead of the built-in rules. The
+    /// folder must contain a `pre/` directory with `.yar` files. Overrides
+    /// RAMPARTS_RULES_DIR.
+    #[arg(long, global = true, value_name = "PATH")]
+    rules_dir: Option<std::path::PathBuf>,
 }
 
 /// Severity threshold for `--fail-on-findings`. Variant order is the
@@ -417,6 +423,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let cli = Cli::parse();
+    if let Some(dir) = &cli.rules_dir {
+        scanner::set_rules_dir_override(dir.clone());
+    }
     // Do not print the banner when:
     //   - running as stdio MCP server (would corrupt JSON-RPC stdout), or
     //   - emitting a machine-readable scan format (json/raw/sarif), since
@@ -929,11 +938,10 @@ async fn handle_skills_scan_command(
         // (would bloat JSON output with kilobytes of raw script source
         // and trigger the wrong "Resource Security" assessment line).
         scan_data.resources = std::mem::take(&mut bundle_resources);
-        // Resolve rules the same way MCP scans do. A bare "rules" path only
-        // worked from the source checkout and loaded 0 rules elsewhere (#166).
-        if let Some(yara) =
-            scanner::resolve_rules_dir_or_warn().and_then(|d| scanner::load_pre_scan_rules(&d))
-        {
+        // Built-in rules unless the user named a folder; a bad named folder
+        // fails the scan rather than passing with detection off.
+        if let Some(rules) = scanner::load_threat_rules()? {
+            let yara = scanner::YaraScanner::from_rules(rules, scanner::ScanPhase::PreScan);
             let mut chain = scanner::ScannerChain::new();
             chain.add(Box::new(yara));
             chain.run_pre_scan(&mut scan_data);
