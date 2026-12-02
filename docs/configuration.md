@@ -324,9 +324,9 @@ scanner:
 
 ### Where Rules Come From
 
-Ramparts ships its default rules inside the binary, so every install has them with nothing on disk. Each scan prints the source it used to stderr, for example `Rules: built-in (19 pre-scan, 0 post-scan files)`.
+Ramparts ships its default rules inside the binary, so every install has them with nothing on disk. Ramparts prints the source it uses to stderr when it loads the rules, for example `Rules: built-in (19 pre-scan, 0 post-scan files)`.
 
-To use your own rules, name a folder with `--rules-dir <PATH>` or `RAMPARTS_RULES_DIR` (the flag wins). That folder replaces the built-in rules, so copy the defaults from this repository's `rules/` folder into it if you want to keep them. The folder must contain a `pre/` directory with at least one `.yar` file; otherwise the scan fails with an error. A `rules/` folder in the current directory is not used.
+To use your own rules, name a folder with `--rules-dir <PATH>` or `RAMPARTS_RULES_DIR` (the flag wins). That folder replaces the built-in rules, so copy the defaults from this repository's `rules/` folder into it if you want to keep them. The folder must contain a `pre/` directory with at least one `.yar` file; otherwise the scan fails with an error. Rules are loaded once per process, so restart a long-running server after editing them. A `rules/` folder in the current directory is not used.
 
 ### Rules Directory Structure
 

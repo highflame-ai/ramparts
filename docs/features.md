@@ -83,9 +83,9 @@ Under the hood, Ramparts uses YARA-X rules to catch security patterns that stati
 }
 ```
 
-But here's where it gets interesting for your specific environment—you can write custom rules for your organization's unique security requirements. Maybe you have internal APIs that should never be exposed, or specific secret formats that need detection. Put your `.yar` files in a folder's `pre/` directory and pass it with `--rules-dir` (or `RAMPARTS_RULES_DIR`). That folder replaces the built-in rules, so copy the defaults in if you want to keep them.
+But here's where it gets interesting for your specific environment, you can write custom rules for your organization's unique security requirements. Maybe you have internal APIs that should never be exposed, or specific secret formats that need detection. Put your `.yar` files in a folder's `pre/` directory and pass it with `--rules-dir` (or `RAMPARTS_RULES_DIR`). That folder replaces the built-in rules, so copy the defaults in if you want to keep them.
 
-The best part? Rules hot-reload, so you can iterate on your security policies without restarting anything. It's all pure Rust under the hood, so there are no system dependencies to manage.
+Rules are loaded once when Ramparts starts, so restart a long-running server after editing them. It's all pure Rust under the hood, so there are no system dependencies to manage.
 
 ## Developer Interfaces
 

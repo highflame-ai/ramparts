@@ -166,8 +166,38 @@ pub fn rules_source() -> RulesSource {
         return RulesSource::Dir(dir.clone());
     }
     match std::env::var("RAMPARTS_RULES_DIR") {
-        Ok(dir) if !dir.trim().is_empty() => RulesSource::Dir(std::path::PathBuf::from(dir)),
-        _ => RulesSource::BuiltIn,
+        Ok(dir) if !dir.trim().is_empty() => RulesSource::Dir(std::path::PathBuf::from(dir.trim())),
+        _ => {
+            warn_about_unused_rule_folders();
+            RulesSource::BuiltIn
+        }
+    }
+}
+
+/// Earlier versions picked up rules from these folders automatically. Say
+/// so when one exists, so custom rules there are not dropped unnoticed.
+#[cfg(feature = "yara-x-scanning")]
+fn warn_about_unused_rule_folders() {
+    let mut old = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        old.push(home.join(".ramparts").join("rules"));
+    }
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+    {
+        old.push(exe_dir.join("rules"));
+        if let Some(prefix) = exe_dir.parent() {
+            old.push(prefix.join("share").join("ramparts").join("rules"));
+        }
+    }
+    for dir in old.iter().filter(|d| d.join("pre").is_dir()) {
+        warn!(
+            "Rules folder '{}' is no longer read automatically; using the built-in \
+             rules. To use it, pass --rules-dir {} or set RAMPARTS_RULES_DIR.",
+            dir.display(),
+            dir.display()
+        );
     }
 }
 
@@ -203,6 +233,16 @@ pub fn load_threat_rules() -> Result<Option<ThreatRules>> {
     }
     #[cfg(not(feature = "yara-x-scanning"))]
     {
+        // A named rules folder cannot be honoured without YARA support.
+        if RULES_DIR_OVERRIDE.get().is_some()
+            || std::env::var("RAMPARTS_RULES_DIR").is_ok_and(|d| !d.trim().is_empty())
+        {
+            return Err(anyhow!(
+                "A rules folder was named, but this build has no YARA support"
+            ));
+        }
+        static NOTED: std::sync::Once = std::sync::Once::new();
+        NOTED.call_once(|| eprintln!("Rules: none (built without YARA support)"));
         Ok(None)
     }
 }
@@ -342,8 +382,6 @@ impl Clone for ScannerChain {
 // THREAT RULES ENGINE (Replaces hardcoded YaraScanner)
 // =====================
 
-#[cfg(feature = "yara-x-scanning")]
-use glob::glob;
 use std::sync::Arc;
 
 /// Enhanced YARA match with rule metadata
@@ -563,37 +601,30 @@ impl ThreatRules {
         dir_path: &str,
         phase: &str,
     ) -> Result<Vec<Arc<YaraRules>>> {
+        // read_dir, not glob: a folder path containing `[`, `*` or `?`
+        // would be treated as a pattern and match nothing.
+        let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir_path)
+            .map_err(|e| anyhow!("Failed to read rules folder {}: {}", dir_path, e))?
+            .map(|entry| entry.map(|e| e.path()))
+            .collect::<std::io::Result<_>>()
+            .map_err(|e| anyhow!("Failed to read rules folder {}: {}", dir_path, e))?;
+        paths.retain(|p| p.extension().is_some_and(|x| x == "yar") && p.is_file());
+        paths.sort();
+
         let mut rules = Vec::new();
-        let pattern = format!("{dir_path}/*.yar");
-
-        for entry in glob(&pattern).map_err(|e| anyhow!("Glob error: {}", e))? {
-            match entry {
-                Ok(path) => {
-                    // Safely convert path to string, skipping files with non-UTF8 characters
-                    if let Some(path_str) = path.to_str() {
-                        // Read the rule file content
-                        let rule_content = std::fs::read_to_string(path_str)
-                            .map_err(|e| anyhow!("Failed to read rule file {}: {}", path_str, e))?;
-
-                        let stem = path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("unknown")
-                            .to_string();
-                        let rule = self
-                            .compile_rule(&stem, &rule_content, phase)
-                            .map_err(|e| anyhow!("{} ({})", e, path_str))?;
-                        debug!("Loaded YARA-X rule: {} (phase: {})", path.display(), phase);
-                        rules.push(rule);
-                    } else {
-                        warn!(
-                            "Skipping rule file with non-UTF8 characters: {}",
-                            path.display()
-                        );
-                    }
-                }
-                Err(e) => warn!("Failed to read rule file: {}", e),
-            }
+        for path in paths {
+            let rule_content = std::fs::read_to_string(&path)
+                .map_err(|e| anyhow!("Failed to read rule file {}: {}", path.display(), e))?;
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| anyhow!("Rule file name is not UTF-8: {}", path.display()))?
+                .to_string();
+            let rule = self
+                .compile_rule(&stem, &rule_content, phase)
+                .map_err(|e| anyhow!("{} ({})", e, path.display()))?;
+            debug!("Loaded YARA-X rule: {} (phase: {})", path.display(), phase);
+            rules.push(rule);
         }
 
         Ok(rules)

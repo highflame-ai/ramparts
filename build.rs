@@ -67,10 +67,17 @@ fn main() {
 /// list of `(phase, file stem, source)` for `rules/pre` and `rules/post`.
 fn embed_rules() {
     let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    // Watch rules/ itself so adding a post/ folder later re-runs this.
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest.join("rules").display()
+    );
     let mut entries = Vec::new();
     for phase in ["pre", "post"] {
         let dir = manifest.join("rules").join(phase);
-        println!("cargo:rerun-if-changed={}", dir.display());
+        if dir.is_dir() {
+            println!("cargo:rerun-if-changed={}", dir.display());
+        }
         let Ok(read) = std::fs::read_dir(&dir) else {
             continue;
         };

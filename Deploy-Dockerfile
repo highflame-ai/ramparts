@@ -6,7 +6,6 @@ ARG APP_ID="10000"
     
 WORKDIR /app
 COPY target/release/ramparts /app/
-COPY rules /app/rules
 COPY config.yaml /app/
 
 RUN apt-get update \
