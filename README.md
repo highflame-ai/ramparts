@@ -140,6 +140,10 @@ ramparts skills scan ./.claude/commands --format sarif > skills.sarif
 # CI gate: exit 1 if any finding is HIGH or above (works on scan, scan-config,
 # skills scan, skills scan-config; the report still goes to stdout)
 ramparts skills scan ./skills --fail-on-findings high
+
+# Use your own YARA rules instead of the built-in set (also RAMPARTS_RULES_DIR).
+# The folder needs a pre/ directory with .yar files; it replaces the defaults.
+ramparts skills scan ./skills --rules-dir ./my-rules
 ```
 
 **Skill formats supported out of the box:**

@@ -133,94 +133,77 @@ fn generate_context_message(item_type: &str, rule_name: &str) -> String {
 /// shared deadline discarded them all.
 const PER_SERVER_SCAN_BUDGET_SECS: u64 = 300;
 
-/// Locate the YARA rules directory.
-///
-/// This used to be the bare relative path `"rules"`, resolved against the
-/// process working directory. A binary from `cargo install ramparts` run
-/// anywhere other than the source checkout therefore loaded zero rules, logged
-/// nothing, and still reported `status: "passed"` — a silent fail-open. Search
-/// an explicit override, then locations that travel with the binary, and only
-/// then the working directory.
-///
-/// Returns `None` when no candidate holds a `pre` subdirectory, which the
-/// caller treats as a loud error rather than an empty rule set.
-pub fn resolve_rules_dir() -> Option<std::path::PathBuf> {
-    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+// Default rules compiled into the binary by build.rs.
+#[cfg(feature = "yara-x-scanning")]
+include!(concat!(env!("OUT_DIR"), "/embedded_rules.rs"));
 
-    // 1. Explicit override always wins, for packagers and for tests.
-    if let Ok(dir) = std::env::var("RAMPARTS_RULES_DIR") {
-        if !dir.trim().is_empty() {
-            candidates.push(std::path::PathBuf::from(dir));
-        }
-    }
+/// Rules folder named on the command line (`--rules-dir`). Set once at
+/// startup; takes precedence over `RAMPARTS_RULES_DIR`.
+static RULES_DIR_OVERRIDE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-    // 2. Alongside the executable, and the conventional install prefix one
-    //    level up. These travel with an installed binary.
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            candidates.push(exe_dir.join("rules"));
-            if let Some(prefix) = exe_dir.parent() {
-                candidates.push(prefix.join("share").join("ramparts").join("rules"));
-            }
-        }
-    }
-
-    // 3. Per-user rules.
-    if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join(".ramparts").join("rules"));
-    }
-
-    // 4. The working directory, which is what a source checkout uses.
-    candidates.push(std::path::PathBuf::from("rules"));
-
-    candidates.into_iter().find(|dir| dir.join("pre").is_dir())
+/// Record the `--rules-dir` flag. Call once, before any scan.
+pub fn set_rules_dir_override(dir: std::path::PathBuf) {
+    let _ = RULES_DIR_OVERRIDE.set(dir);
 }
 
-/// Resolve the rules directory, warning loudly when none is found.
-///
-/// Shared by every scan mode so none of them falls back to a cwd-relative
-/// path on its own. With no rules, detection is off and would otherwise
-/// read as a clean scan.
-pub fn resolve_rules_dir_or_warn() -> Option<String> {
-    let Some(dir) = resolve_rules_dir() else {
-        warn!(
-            "No YARA rules directory found. Pattern-based detection is DISABLED for \
-             this run. Searched $RAMPARTS_RULES_DIR, the executable directory, \
-             ~/.ramparts/rules, and ./rules. Set RAMPARTS_RULES_DIR to override."
-        );
-        return None;
-    };
-    let rules_dir = dir.to_string_lossy().to_string();
-    debug!("Using YARA rules directory: {}", rules_dir);
-    Some(rules_dir)
+/// Where the YARA rules come from.
+#[cfg(feature = "yara-x-scanning")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RulesSource {
+    /// The default rules compiled into the binary.
+    BuiltIn,
+    /// A folder the user named; replaces the built-in rules.
+    Dir(std::path::PathBuf),
 }
 
-/// Load the pre-scan YARA rules from `rules_dir`. Warns when they compile
-/// to 0 rules (an empty set matches nothing) but still returns the scanner,
-/// so the report keeps its "0 rules executed" summary. `None` on error.
-pub fn load_pre_scan_rules(rules_dir: &str) -> Option<YaraScanner> {
-    match YaraScanner::new(rules_dir, ScanPhase::PreScan) {
-        Ok(pre_cap) => {
-            if pre_cap.rule_count() == 0 {
-                warn!(
-                    "YARA pre-scan directory '{}/pre' compiled 0 rules. Pattern \
-                     scanning is DISABLED for this run.",
-                    rules_dir
+/// Pick the rules source. Only a folder the user names explicitly
+/// (`--rules-dir`, then `RAMPARTS_RULES_DIR`) is read from disk; otherwise
+/// the built-in rules are used. The working directory, the scanned project
+/// and folders near the binary are never searched.
+#[cfg(feature = "yara-x-scanning")]
+pub fn rules_source() -> RulesSource {
+    if let Some(dir) = RULES_DIR_OVERRIDE.get() {
+        return RulesSource::Dir(dir.clone());
+    }
+    match std::env::var("RAMPARTS_RULES_DIR") {
+        Ok(dir) if !dir.trim().is_empty() => RulesSource::Dir(std::path::PathBuf::from(dir)),
+        _ => RulesSource::BuiltIn,
+    }
+}
+
+/// Load the YARA rules for this process, once.
+///
+/// Prints the rules source to stderr on first load. A named folder that is
+/// missing, has no `pre/` rules or fails to compile is an error, so the scan
+/// fails instead of passing with detection off. `Ok(None)` only when the
+/// binary was built without YARA support.
+pub fn load_threat_rules() -> Result<Option<ThreatRules>> {
+    #[cfg(feature = "yara-x-scanning")]
+    {
+        static LOADED: std::sync::OnceLock<std::result::Result<ThreatRules, String>> =
+            std::sync::OnceLock::new();
+        LOADED
+            .get_or_init(|| {
+                let source = rules_source();
+                let rules = ThreatRules::from_source(&source).map_err(|e| e.to_string())?;
+                let stats = rules.stats();
+                let label = match &source {
+                    RulesSource::BuiltIn => "built-in".to_string(),
+                    RulesSource::Dir(dir) => dir.display().to_string(),
+                };
+                eprintln!(
+                    "Rules: {label} ({} pre-scan, {} post-scan files)",
+                    stats.pre_scan_count, stats.post_scan_count
                 );
-            } else {
-                debug!("{}", messages::YARA_PRE_SCAN_LOADED);
-            }
-            Some(pre_cap)
-        }
-        Err(e) => {
-            warn!(
-                "{} from '{}': {}",
-                messages::YARA_PRE_SCAN_FAILED,
-                rules_dir,
-                e
-            );
-            None
-        }
+                Ok(rules)
+            })
+            .clone()
+            .map(Some)
+            .map_err(|e| anyhow!(e))
+    }
+    #[cfg(not(feature = "yara-x-scanning"))]
+    {
+        Ok(None)
     }
 }
 
@@ -416,6 +399,72 @@ impl ThreatRules {
         Self::new_enabled(rules_dir)
     }
 
+    /// Load rules from `source`. A named folder must exist and hold at least
+    /// one compiled `pre/` rule; anything else is an error.
+    #[cfg(feature = "yara-x-scanning")]
+    pub fn from_source(source: &RulesSource) -> Result<Self> {
+        match source {
+            RulesSource::BuiltIn => {
+                let mut rules = Self::new_disabled("<built-in>");
+                for (phase, stem, content) in EMBEDDED_RULES {
+                    let compiled = rules.compile_rule(stem, content, phase)?;
+                    match *phase {
+                        "pre" => rules.pre_scan_rules.push(compiled),
+                        _ => rules.post_scan_rules.push(compiled),
+                    }
+                }
+                rules.calculate_memory_usage();
+                Ok(rules)
+            }
+            RulesSource::Dir(dir) => {
+                if !dir.join("pre").is_dir() {
+                    return Err(anyhow!(
+                        "Rules folder '{}' has no pre/ directory. Fix --rules-dir or \
+                         RAMPARTS_RULES_DIR, or unset both to use the built-in rules.",
+                        dir.display()
+                    ));
+                }
+                let rules = Self::new(&dir.to_string_lossy())?;
+                if rules.stats().pre_scan_count == 0 {
+                    return Err(anyhow!(
+                        "Rules folder '{}' has no .yar files in pre/. Fix --rules-dir or \
+                         RAMPARTS_RULES_DIR, or unset both to use the built-in rules.",
+                        dir.display()
+                    ));
+                }
+                Ok(rules)
+            }
+        }
+    }
+
+    /// Compile one rule file. A file that does not compile is a hard error:
+    /// warning and continuing would silently drop a detection category.
+    #[cfg(feature = "yara-x-scanning")]
+    fn compile_rule(&mut self, stem: &str, content: &str, phase: &str) -> Result<Arc<YaraRules>> {
+        let mut compiler = yara_x::Compiler::new();
+        if let Err(e) = compiler.add_source(content) {
+            return Err(anyhow!(
+                "YARA rule file {} failed to compile, so its rules would be \
+                 silently absent from every scan: {}",
+                stem,
+                e
+            ));
+        }
+        let rule = compiler.build();
+        // Map each rule identifier to its file so results report rule_file.
+        for compiled_rule in rule.iter() {
+            self.rule_file_map
+                .insert(compiled_rule.identifier().to_string(), stem.to_string());
+        }
+        self.rule_metadata.insert(
+            format!("{phase}:{stem}"),
+            RuleMetadata {
+                name: stem.to_string(),
+            },
+        );
+        Ok(Arc::new(rule))
+    }
+
     /// Creates a disabled threat rules engine (no rule loading)
     fn new_disabled(rules_dir: &str) -> Self {
         let start_time = std::time::Instant::now();
@@ -526,49 +575,16 @@ impl ThreatRules {
                         let rule_content = std::fs::read_to_string(path_str)
                             .map_err(|e| anyhow!("Failed to read rule file {}: {}", path_str, e))?;
 
-                        // Compile the rule using YARA-X compiler.
-                        //
-                        // A file that does not compile must be a hard error.
-                        // Warning and continuing silently dropped every rule in
-                        // the file, so a stray `*/` inside a comment could
-                        // remove a whole detection category while scans still
-                        // reported "passed" — the same fail-open shape as a
-                        // missing rules directory.
-                        let mut compiler = yara_x::Compiler::new();
-                        if let Err(e) = compiler.add_source(rule_content.as_str()) {
-                            return Err(anyhow!(
-                                "YARA rule file {} failed to compile, so its rules would be \
-                                 silently absent from every scan: {}",
-                                path_str,
-                                e
-                            ));
-                        }
-
-                        let rule = compiler.build();
-                        let rule_name = path
+                        let stem = path
                             .file_stem()
                             .and_then(|s| s.to_str())
                             .unwrap_or("unknown")
                             .to_string();
-
-                        // Record which file each compiled rule identifier came
-                        // from so scan results can report their rule_file
-                        // without a hand-maintained name table.
-                        for compiled_rule in rule.iter() {
-                            self.rule_file_map
-                                .insert(compiled_rule.identifier().to_string(), rule_name.clone());
-                        }
-
+                        let rule = self
+                            .compile_rule(&stem, &rule_content, phase)
+                            .map_err(|e| anyhow!("{} ({})", e, path_str))?;
                         debug!("Loaded YARA-X rule: {} (phase: {})", path.display(), phase);
-
-                        // Create metadata for the rule
-                        let metadata = RuleMetadata {
-                            name: rule_name.clone(),
-                        };
-                        let metadata_key = format!("{phase}:{rule_name}");
-                        self.rule_metadata.insert(metadata_key, metadata);
-
-                        rules.push(Arc::new(rule));
+                        rules.push(rule);
                     } else {
                         warn!(
                             "Skipping rule file with non-UTF8 characters: {}",
@@ -795,21 +811,17 @@ pub struct YaraScanner {
 }
 
 impl YaraScanner {
-    /// Creates a new dynamic YARA capability
+    /// Creates a YARA capability from a rules folder (tests only; runtime
+    /// code goes through `load_threat_rules`).
+    #[cfg(test)]
     pub fn new(rules_dir: &str, phase: ScanPhase) -> Result<Self> {
         let scanner = ThreatRules::new(rules_dir)?;
         Ok(Self { scanner, phase })
     }
 
-    /// Number of compiled rule files available for this capability's phase.
-    /// Zero means pattern scanning cannot detect anything, which callers
-    /// surface at warn level rather than reporting a clean scan.
-    pub fn rule_count(&self) -> usize {
-        let stats = self.scanner.stats();
-        match self.phase {
-            ScanPhase::PreScan => stats.pre_scan_count,
-            ScanPhase::PostScan => stats.post_scan_count,
-        }
+    /// Wrap already-loaded rules for one phase.
+    pub fn from_rules(scanner: ThreatRules, phase: ScanPhase) -> Self {
+        Self { scanner, phase }
     }
 
     /// Generic YARA scanning method for any item type that implements `BatchScannableItem`
@@ -1173,32 +1185,23 @@ impl MCPScanner {
         // Set up middleware chain with dynamic YARA capabilities
         let mut middleware_chain = ScannerChain::new();
 
-        // Resolve the rules directory rather than assuming the working
-        // directory holds one, and be loud when nothing is found.
-        if let Some(rules_dir) = resolve_rules_dir_or_warn() {
-            // Pre and post load independently: a broken pre set must not
-            // silently drop the post phase too.
-            if let Some(pre_cap) = load_pre_scan_rules(&rules_dir) {
-                middleware_chain.add(Box::new(pre_cap));
-            }
-
-            // Only register the post-scan phase when post rules exist.
-            // Registering it unconditionally made every report carry a
-            // "0 rules executed / passed" summary, which reads as a clean
-            // result rather than an absent one.
-            if std::path::Path::new(&rules_dir).join("post").is_dir() {
-                match YaraScanner::new(&rules_dir, ScanPhase::PostScan) {
-                    Ok(post_cap) => {
-                        debug!("{}", messages::YARA_POST_SCAN_LOADED);
-                        middleware_chain.add(Box::new(post_cap));
-                    }
-                    Err(e) => warn!("{}: {}", messages::YARA_POST_SCAN_FAILED, e),
-                }
-            } else {
-                debug!(
-                    "No post-scan rules at '{}/post'; skipping the post-scan phase",
-                    rules_dir
-                );
+        // Built-in rules unless the user named a folder. A bad named folder
+        // fails here rather than scanning with detection off.
+        if let Some(rules) = load_threat_rules()? {
+            let has_post = rules.stats().post_scan_count > 0;
+            middleware_chain.add(Box::new(YaraScanner::from_rules(
+                rules.clone(),
+                ScanPhase::PreScan,
+            )));
+            debug!("{}", messages::YARA_PRE_SCAN_LOADED);
+            // Only register post-scan when post rules exist; an empty phase
+            // reports "0 rules executed / passed", which reads as clean.
+            if has_post {
+                middleware_chain.add(Box::new(YaraScanner::from_rules(
+                    rules,
+                    ScanPhase::PostScan,
+                )));
+                debug!("{}", messages::YARA_POST_SCAN_LOADED);
             }
         }
 
@@ -2047,8 +2050,7 @@ impl MCPScanner {
 
         // Prepare YARA rules engine for config scanning (feature-gated)
         #[cfg(feature = "yara-x-scanning")]
-        let pre_rules_engine =
-            resolve_rules_dir().and_then(|dir| ThreatRules::new(&dir.to_string_lossy()).ok()); // compile once
+        let pre_rules_engine = load_threat_rules()?;
 
         if let Some(ref servers) = config.servers {
             for server in servers {
@@ -3817,5 +3819,27 @@ mod tests {
         assert!(result.errors[0].starts_with("Server not started: launch package npm/evil@?"));
         assert_eq!(result.response_time_ms, 7);
         assert_eq!(result.yara_results.len(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "yara-x-scanning"))]
+mod builtin_rules_tests {
+    use super::*;
+
+    #[test]
+    fn every_rule_file_is_embedded_and_compiles() {
+        let on_disk = std::fs::read_dir("rules/pre")
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "yar")
+            })
+            .count();
+        let rules = ThreatRules::from_source(&RulesSource::BuiltIn).unwrap();
+        assert!(on_disk > 0);
+        assert_eq!(rules.stats().pre_scan_count, on_disk);
     }
 }

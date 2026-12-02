@@ -94,12 +94,8 @@ struct Outcome {
 }
 
 fn evaluate() -> Outcome {
-    let engine = ThreatRules::new(
-        &crate::scanner::resolve_rules_dir()
-            .expect("rules directory must resolve when running the evaluation")
-            .to_string_lossy(),
-    )
-    .expect("rules must compile");
+    let engine = ThreatRules::from_source(&crate::scanner::RulesSource::BuiltIn)
+        .expect("rules must compile");
 
     let benign = load("tests/corpus/benign.json");
     let malicious = load("tests/corpus/malicious.json");

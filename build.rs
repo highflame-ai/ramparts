@@ -24,6 +24,8 @@ fn main() {
 
     println!("cargo:rerun-if-changed=build.rs");
 
+    embed_rules();
+
     // Capture git commit information. Defaults are `"unknown"` for
     // all three so that:
     //
@@ -58,4 +60,43 @@ fn main() {
         "cargo:rustc-env=BUILD_DATE={}",
         chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
     );
+}
+
+/// Compile the default YARA rules into the binary so an install never
+/// depends on a rules folder on disk. Writes `EMBEDDED_RULES`, a sorted
+/// list of `(phase, file stem, source)` for `rules/pre` and `rules/post`.
+fn embed_rules() {
+    let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let mut entries = Vec::new();
+    for phase in ["pre", "post"] {
+        let dir = manifest.join("rules").join(phase);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut files: Vec<_> = read
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "yar"))
+            .collect();
+        files.sort();
+        for path in files {
+            println!("cargo:rerun-if-changed={}", path.display());
+            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+            entries.push(format!(
+                "    ({phase:?}, {stem:?}, include_str!({:?})),\n",
+                path.display().to_string()
+            ));
+        }
+    }
+    assert!(
+        entries.iter().any(|e| e.starts_with("    (\"pre\"")),
+        "rules/pre must hold at least one .yar file to embed"
+    );
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("embedded_rules.rs");
+    let body = format!(
+        "/// Built-in YARA rules: (phase, file stem, source).\n\
+         pub static EMBEDDED_RULES: &[(&str, &str, &str)] = &[\n{}];\n",
+        entries.concat()
+    );
+    std::fs::write(out, body).unwrap();
 }
