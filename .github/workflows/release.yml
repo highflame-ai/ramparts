@@ -8,6 +8,10 @@ on:
 env:
   RELEASE_VERSION: ${{ github.event.release.tag_name || github.ref_name }}
   REGEX_PATTERN: "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+  # Oldest glibc the Linux binaries must run on; keep in sync with pr-check.yml.
+  GLIBC_FLOOR: "2.28"
+  CARGO_ZIGBUILD_VERSION: "0.24.1"
+  ZIG_VERSION: "0.16.0"
 
 jobs:
   highflame-validate:
@@ -189,13 +193,34 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      # Linux builds link against glibc 2.28 (via zig) instead of the
+      # runner's own glibc, so the binary runs on Ubuntu 22.04, Debian 12,
+      # Amazon Linux 2023 and RHEL 9 (overwatch#783).
+      - name: Set up Python (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install cargo-zigbuild (Linux)
+        if: runner.os == 'Linux'
+        run: pip install "cargo-zigbuild==${CARGO_ZIGBUILD_VERSION}" "ziglang==${ZIG_VERSION}"
+        shell: bash
+
       - name: Build release binaries
         run: |
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             cargo build --release --target ${{ steps.set_env.outputs.crate_target }} --no-default-features
+          elif [[ "${{ runner.os }}" == "Linux" ]]; then
+            cargo zigbuild --release --target ${{ steps.set_env.outputs.crate_target }}.${GLIBC_FLOOR}
           else
             cargo build --release --target ${{ steps.set_env.outputs.crate_target }}
           fi
+        shell: bash
+
+      - name: Check glibc floor (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/check-glibc-floor.sh target/${{ steps.set_env.outputs.crate_target }}/release/ramparts "${GLIBC_FLOOR}"
         shell: bash
 
       - name: Create release assets
