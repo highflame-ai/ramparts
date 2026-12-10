@@ -427,13 +427,24 @@ fn is_mal_record(v: &OsvVulnerability) -> bool {
     is_malicious_id(&v.id) || v.aliases.iter().any(|a| is_malicious_id(a))
 }
 
-/// Every affected range for our package (see `affected_for`) has a fix.
+/// Every affected range for our package (see `affected_for`) has a fix in a
+/// stable release. Conservative: a range that is re-introduced (more than one
+/// `introduced`, whose order we can't trust without version sorting) or fixed
+/// only in a prerelease (which `npx pkg` / `uvx pkg` won't install) keeps the
+/// advisory.
 fn fixed_in_a_release(spec: &PackageSpec, v: &OsvVulnerability) -> bool {
+    let stable_fix = |r: &OsvRange| {
+        r.events.iter().filter(|e| e.introduced.is_some()).count() <= 1
+            && r.events
+                .iter()
+                .filter_map(|e| e.fixed.as_deref())
+                .all(|f| !f.contains(|c: char| c == '-' || c.is_ascii_alphabetic()))
+    };
     let ours = affected_for(spec, &v.affected);
     !ours.is_empty()
-        && ours
-            .iter()
-            .all(|a| !a.ranges.is_empty() && a.ranges.iter().all(range_closed))
+        && ours.iter().all(|a| {
+            !a.ranges.is_empty() && a.ranges.iter().all(|r| range_closed(r) && stable_fix(r))
+        })
 }
 
 /// The `affected[]` entries for the package we queried: those naming it, or,
@@ -1047,6 +1058,15 @@ mod tests {
         ] }),
         );
         assert_eq!(ids(&npm(None), vec![sibling]), vec!["GHSA-sibl-0000-0000"]);
+        // Fixed only in a prerelease, or re-introduced: kept.
+        let pre = osv(serde_json::json!({ "id": "GHSA-prer-0000-0000",
+            "affected": ranges(serde_json::json!([{ "introduced": "0" }, { "fixed": "3.0.0-rc.1" }])) }));
+        let reintro = osv(serde_json::json!({ "id": "GHSA-reit-0000-0000",
+            "affected": ranges(serde_json::json!([{ "introduced": "2.0.0" }, { "introduced": "0" }, { "fixed": "1.0.0" }])) }));
+        assert_eq!(
+            ids(&npm(None), vec![pre, reintro]),
+            vec!["GHSA-prer-0000-0000", "GHSA-reit-0000-0000"]
+        );
     }
 
     #[test]

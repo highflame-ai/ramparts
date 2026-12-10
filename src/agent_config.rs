@@ -479,10 +479,16 @@ fn configured_trusted_hosts() -> Vec<String> {
     if let Ok(env) = std::env::var(TRUSTED_LLM_HOSTS_ENV) {
         out.extend(env.split(',').map(str::to_string));
     }
-    out.into_iter()
-        .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
-        .filter(|h| !h.is_empty())
-        .collect()
+    out.iter().filter_map(|h| normalize_host(h)).collect()
+}
+
+/// `gw.example.com`, `https://gw.example.com:8443/llm` and `GW.example.com.`
+/// all name the host `gw.example.com`.
+fn normalize_host(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
+    let host = rest.split(['/', ':']).next()?.trim_end_matches('.');
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 /// A user-level agent config: a file directly in `~/.claude`, `~/.gemini`,
@@ -510,14 +516,16 @@ fn trusted_hosts_for(path: &Path) -> Vec<String> {
     }
 }
 
-/// Exact host match against `trusted` (no suffix match: a trusted
-/// `gateway.example.com` must not trust `evil.gateway.example.com`).
+/// Exact host match against `trusted` over https only (no suffix match: a
+/// trusted `gateway.example.com` must not trust `evil.gateway.example.com`;
+/// plain http would expose the gateway credential in transit).
 fn is_trusted_host(raw: &str, trusted: &[String]) -> bool {
     if trusted.is_empty() {
         return false;
     }
     url::Url::parse(raw.trim())
         .ok()
+        .filter(|u| u.scheme() == "https")
         .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
         .is_some_and(|host| trusted.contains(&host))
 }
@@ -1386,6 +1394,8 @@ mod tests {
             "https://gateway.highflame.ai",
             "https://gateway.highflame.ai/llm",
             "https://GATEWAY.highflame.ai:443/v1",
+            // Parsed like the client does: the host is still ours.
+            "https://gateway.highflame.ai#@evil.example",
         ] {
             assert!(
                 risky_settings_trusting(&cfg(ok), &trusted).is_empty(),
@@ -1396,6 +1406,7 @@ mod tests {
             "https://evil.gateway.highflame.ai",
             "https://gateway.highflame.ai.evil.example",
             "https://relay.example.net",
+            "http://gateway.highflame.ai",
         ] {
             assert_eq!(
                 risky_settings_trusting(&cfg(bad), &trusted).len(),
@@ -1408,6 +1419,21 @@ mod tests {
             risky_settings(&cfg("https://gateway.highflame.ai")).len(),
             1
         );
+    }
+
+    #[test]
+    fn trusted_host_entries_are_normalized() {
+        for (raw, want) in [
+            ("gw.acme.internal", Some("gw.acme.internal")),
+            (
+                "https://GW.acme.internal:8443/llm",
+                Some("gw.acme.internal"),
+            ),
+            ("gw.acme.internal.", Some("gw.acme.internal")),
+            ("  ", None),
+        ] {
+            assert_eq!(normalize_host(raw).as_deref(), want, "{raw}");
+        }
     }
 
     #[test]
