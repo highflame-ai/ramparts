@@ -251,6 +251,12 @@ enum Commands {
         /// `tools`, `prompts`, `resources` (singular forms also accepted).
         #[arg(long, value_name = "KINDS")]
         only: Option<String>,
+
+        /// AI gateway host to accept as a model base URL in the user's own
+        /// agent settings (e.g. a self-hosted Highflame gateway). Repeatable.
+        /// Project settings files are still reported.
+        #[arg(long = "trusted-llm-host", value_name = "HOST")]
+        trusted_llm_hosts: Vec<String>,
     },
 
     /// Generate a default config.yaml file
@@ -609,7 +615,9 @@ async fn execute_command(
             http_timeout,
             root,
             only,
+            trusted_llm_hosts,
         } => {
+            agent_config::set_trusted_llm_hosts(trusted_llm_hosts);
             handle_scan_config_command(
                 auth_headers,
                 format,

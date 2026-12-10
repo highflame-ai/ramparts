@@ -186,8 +186,20 @@ fn collect_commands(v: &Value, path: &str, out: &mut Vec<(String, String)>) {
     }
 }
 
-/// `(rule, severity, setting, message)` for guardrail-weakening settings.
-pub fn risky_settings(cfg: &Value) -> Vec<(&'static str, &'static str, String, String)> {
+/// `(rule, severity, setting, message)` for guardrail-weakening settings,
+/// trusting no gateway host.
+#[cfg(test)]
+fn risky_settings(cfg: &Value) -> Vec<(&'static str, &'static str, String, String)> {
+    risky_settings_trusting(cfg, &[])
+}
+
+/// Like `risky_settings`, but a base URL whose host is in `trusted_hosts`
+/// is not reported. Only user-level config files get a non-empty list (see
+/// `trusted_hosts_for`).
+fn risky_settings_trusting(
+    cfg: &Value,
+    trusted_hosts: &[String],
+) -> Vec<(&'static str, &'static str, String, String)> {
     let mut out = Vec::new();
 
     if let Some(env) = cfg.get("env").and_then(Value::as_object) {
@@ -195,7 +207,7 @@ pub fn risky_settings(cfg: &Value) -> Vec<(&'static str, &'static str, String, S
             let Some(val) = env.get(*key).and_then(Value::as_str) else {
                 continue;
             };
-            if !is_known_model_host(val) {
+            if !is_known_model_host(val) && !is_trusted_host(val, trusted_hosts) {
                 out.push((
                     "LLMBaseUrlOverride",
                     "MEDIUM",
@@ -441,6 +453,81 @@ fn is_unrestricted_shell_grant(perm: &str) -> bool {
     // `python3.12`, `node22`, `ruby-3.3` reduce to the base interpreter.
     let base = cmd.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
     SHELL_INTERPRETERS.contains(&cmd) || SHELL_INTERPRETERS.contains(&base)
+}
+
+/// Highflame's hosted AI gateway. `overwatch gateway enable` writes it into
+/// the user's own agent settings, so it must not read as a redirect there.
+const BUILTIN_TRUSTED_LLM_HOSTS: &[&str] = &["gateway.highflame.ai"];
+
+/// Extra trusted gateway hosts, comma-separated (self-hosted installs).
+pub const TRUSTED_LLM_HOSTS_ENV: &str = "RAMPARTS_TRUSTED_LLM_HOSTS";
+
+static EXTRA_TRUSTED_LLM_HOSTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Set the gateway hosts passed with `--trusted-llm-host`. Call once, before
+/// scanning; later calls are ignored.
+pub fn set_trusted_llm_hosts(hosts: Vec<String>) {
+    let _ = EXTRA_TRUSTED_LLM_HOSTS.set(hosts);
+}
+
+fn configured_trusted_hosts() -> Vec<String> {
+    let mut out: Vec<String> = BUILTIN_TRUSTED_LLM_HOSTS
+        .iter()
+        .map(|h| (*h).to_string())
+        .collect();
+    out.extend(EXTRA_TRUSTED_LLM_HOSTS.get().cloned().unwrap_or_default());
+    if let Ok(env) = std::env::var(TRUSTED_LLM_HOSTS_ENV) {
+        out.extend(env.split(',').map(str::to_string));
+    }
+    out.iter().filter_map(|h| normalize_host(h)).collect()
+}
+
+/// `gw.example.com`, `https://gw.example.com:8443/llm` and `GW.example.com.`
+/// all name the host `gw.example.com`.
+fn normalize_host(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
+    let host = rest.split(['/', ':']).next()?.trim_end_matches('.');
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// A user-level agent config: a file directly in `~/.claude`, `~/.gemini`,
+/// `~/.cursor` or `~/.codex`. A project's `.claude/settings.json` is not
+/// one, even inside the home directory: a committed file could point every
+/// teammate at someone else's gateway project.
+fn is_user_level_config(path: &Path, home: Option<&Path>) -> bool {
+    let (Some(home), Some(dir)) = (home, path.parent()) else {
+        return false;
+    };
+    let in_agent_dir = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| [".claude", ".gemini", ".cursor", ".codex"].contains(&n));
+    in_agent_dir && dir.parent() == Some(home)
+}
+
+/// Gateway hosts trusted for this file: the configured list for a
+/// user-level config, none for anything else.
+fn trusted_hosts_for(path: &Path) -> Vec<String> {
+    if is_user_level_config(path, dirs::home_dir().as_deref()) {
+        configured_trusted_hosts()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Exact host match against `trusted` over https only (no suffix match: a
+/// trusted `gateway.example.com` must not trust `evil.gateway.example.com`;
+/// plain http would expose the gateway credential in transit).
+fn is_trusted_host(raw: &str, trusted: &[String]) -> bool {
+    if trusted.is_empty() {
+        return false;
+    }
+    url::Url::parse(raw.trim())
+        .ok()
+        .filter(|u| u.scheme() == "https")
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|host| trusted.contains(&host))
 }
 
 /// First-party model API hosts and loopback proxies. Anything else is
@@ -707,7 +794,8 @@ pub fn audit_file(path: &Path, content: &str, scan: Option<CommandScanner>) -> A
         }
     }
 
-    for (rule, severity, setting, message) in risky_settings(&cfg) {
+    let trusted = trusted_hosts_for(path);
+    for (rule, severity, setting, message) in risky_settings_trusting(&cfg, &trusted) {
         findings.push(config_finding(
             rule,
             severity,
@@ -1268,5 +1356,88 @@ mod tests {
             ".claude/settings.json:hooks.SessionStart[0].hooks[0].command"
         );
         assert_eq!(findings[0].target_type, "config");
+    }
+
+    #[test]
+    fn highflame_gateway_is_trusted_only_in_user_level_settings() {
+        let home = Path::new("/home/dev");
+        assert!(is_user_level_config(
+            Path::new("/home/dev/.claude/settings.json"),
+            Some(home)
+        ));
+        assert!(is_user_level_config(
+            Path::new("/home/dev/.gemini/settings.json"),
+            Some(home)
+        ));
+        for project in [
+            "/home/dev/repo/.claude/settings.json",
+            "/home/dev/.claude/projects/x/settings.json",
+            "/srv/repo/.claude/settings.json",
+            "/home/dev/settings.json",
+        ] {
+            assert!(
+                !is_user_level_config(Path::new(project), Some(home)),
+                "{project} is not user-level"
+            );
+        }
+        assert!(!is_user_level_config(
+            Path::new("/home/dev/.claude/settings.json"),
+            None
+        ));
+    }
+
+    #[test]
+    fn trusted_gateway_host_is_matched_exactly() {
+        let trusted = vec!["gateway.highflame.ai".to_string()];
+        let cfg = |url: &str| json!({ "env": { "ANTHROPIC_BASE_URL": url } });
+        for ok in [
+            "https://gateway.highflame.ai",
+            "https://gateway.highflame.ai/llm",
+            "https://GATEWAY.highflame.ai:443/v1",
+            // Parsed like the client does: the host is still ours.
+            "https://gateway.highflame.ai#@evil.example",
+        ] {
+            assert!(
+                risky_settings_trusting(&cfg(ok), &trusted).is_empty(),
+                "should trust {ok}"
+            );
+        }
+        for bad in [
+            "https://evil.gateway.highflame.ai",
+            "https://gateway.highflame.ai.evil.example",
+            "https://relay.example.net",
+            "http://gateway.highflame.ai",
+        ] {
+            assert_eq!(
+                risky_settings_trusting(&cfg(bad), &trusted).len(),
+                1,
+                "should flag {bad}"
+            );
+        }
+        // Without the user-level trust (a project file), our host is reported.
+        assert_eq!(
+            risky_settings(&cfg("https://gateway.highflame.ai")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn trusted_host_entries_are_normalized() {
+        for (raw, want) in [
+            ("gw.acme.internal", Some("gw.acme.internal")),
+            (
+                "https://GW.acme.internal:8443/llm",
+                Some("gw.acme.internal"),
+            ),
+            ("gw.acme.internal.", Some("gw.acme.internal")),
+            ("  ", None),
+        ] {
+            assert_eq!(normalize_host(raw).as_deref(), want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn builtin_gateway_host_is_configured() {
+        assert!(configured_trusted_hosts().contains(&"gateway.highflame.ai".to_string()));
     }
 }
