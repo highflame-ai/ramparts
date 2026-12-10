@@ -298,6 +298,9 @@ struct OsvVulnerability {
     aliases: Vec<String>,
     #[serde(default)]
     affected: Vec<OsvAffected>,
+    /// GHSA records carry their own rating here (`{"severity": "HIGH"}`).
+    #[serde(default)]
+    database_specific: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -396,11 +399,57 @@ pub async fn check_osv(client: Client, spec: PackageSpec) -> Result<Vec<YaraScan
         )
     })?;
 
-    Ok(body
-        .vulns
+    Ok(findings_for(&spec, body.vulns))
+}
+
+/// Turn OSV records into findings for `spec`.
+///
+/// An unpinned launch installs the newest release, so a non-malware advisory
+/// whose every affected range for this package is closed by a `fixed`
+/// version cannot apply and is dropped. Pinned launches keep every record
+/// OSV returns for that version. When the package itself is malware, its
+/// other advisories are dropped too: the server is not started, and one
+/// critical finding says why.
+fn findings_for(spec: &PackageSpec, vulns: Vec<OsvVulnerability>) -> Vec<YaraScanResult> {
+    let findings: Vec<YaraScanResult> = vulns
         .into_iter()
-        .map(|v| osv_finding_to_yara_result(&spec, v))
-        .collect())
+        .filter(|v| spec.version.is_some() || is_mal_record(v) || !fixed_in_a_release(spec, v))
+        .map(|v| osv_finding_to_yara_result(spec, v))
+        .collect();
+    if findings.iter().any(is_malicious_finding) {
+        findings.into_iter().filter(is_malicious_finding).collect()
+    } else {
+        findings
+    }
+}
+
+fn is_mal_record(v: &OsvVulnerability) -> bool {
+    is_malicious_id(&v.id) || v.aliases.iter().any(|a| is_malicious_id(a))
+}
+
+/// Every affected range for our package (see `affected_for`) has a fix.
+fn fixed_in_a_release(spec: &PackageSpec, v: &OsvVulnerability) -> bool {
+    let ours = affected_for(spec, &v.affected);
+    !ours.is_empty()
+        && ours
+            .iter()
+            .all(|a| !a.ranges.is_empty() && a.ranges.iter().all(range_closed))
+}
+
+/// The `affected[]` entries for the package we queried: those naming it, or,
+/// only when none does, those with no package object.
+fn affected_for<'a>(spec: &PackageSpec, affected: &'a [OsvAffected]) -> Vec<&'a OsvAffected> {
+    let names_our_pkg = |a: &OsvAffected| {
+        a.package.as_ref().is_some_and(|p| {
+            p.ecosystem.eq_ignore_ascii_case(spec.ecosystem)
+                && pkg_names_match(spec.ecosystem, &p.name, &spec.name)
+        })
+    };
+    if affected.iter().any(&names_our_pkg) {
+        affected.iter().filter(|a| names_our_pkg(a)).collect()
+    } else {
+        affected.iter().filter(|a| a.package.is_none()).collect()
+    }
 }
 
 /// Rule name for a launch package that is itself malware. The pre-launch
@@ -418,25 +467,28 @@ fn is_malicious_id(id: &str) -> bool {
 /// or an entry with no ranges (a bare version list) is false: the newest
 /// release may be affected.
 fn all_ranges_fixed(affected: &[OsvAffected]) -> bool {
-    let range_closed = |r: &OsvRange| {
-        let mut open = false;
-        for e in &r.events {
-            if e.last_affected.is_some() {
-                return false;
-            }
-            if e.introduced.is_some() {
-                open = true;
-            }
-            if e.fixed.is_some() {
-                open = false;
-            }
-        }
-        !open && !r.events.is_empty()
-    };
     !affected.is_empty()
         && affected
             .iter()
             .all(|a| !a.ranges.is_empty() && a.ranges.iter().all(range_closed))
+}
+
+/// A range whose last `introduced` is followed by a `fixed` (no
+/// `last_affected`, at least one event).
+fn range_closed(r: &OsvRange) -> bool {
+    let mut open = false;
+    for e in &r.events {
+        if e.last_affected.is_some() {
+            return false;
+        }
+        if e.introduced.is_some() {
+            open = true;
+        }
+        if e.fixed.is_some() {
+            open = false;
+        }
+    }
+    !open && !r.events.is_empty()
 }
 
 /// True for an OSV finding that marks the package itself as malware.
@@ -458,13 +510,7 @@ fn build_osv_request(spec: &PackageSpec) -> serde_json::Value {
 }
 
 fn osv_finding_to_yara_result(spec: &PackageSpec, vuln: OsvVulnerability) -> YaraScanResult {
-    let cvss = vuln
-        .severity
-        .iter()
-        .find(|s| s.severity_type.starts_with("CVSS"))
-        .map(|s| s.score.as_str())
-        .unwrap_or("unknown");
-    let severity = severity_label_for_cvss(cvss);
+    let severity = osv_severity(&vuln);
     let summary = vuln
         .summary
         .as_deref()
@@ -486,7 +532,7 @@ fn osv_finding_to_yara_result(spec: &PackageSpec, vuln: OsvVulnerability) -> Yar
     // OSV's malicious-package records use `MAL-` IDs (GitHub malware
     // advisories carry one as an alias). These aren't bugs to patch: the
     // package itself is the payload.
-    let mal_record = is_malicious_id(&vuln.id) || vuln.aliases.iter().any(|a| is_malicious_id(a));
+    let mal_record = is_mal_record(&vuln);
     // A pinned version only gets records that affect it. An unpinned launch
     // installs the newest release, which we can't see, so a record blocks it
     // unless every affected range is closed by a `fixed` version (the
@@ -595,32 +641,131 @@ fn normalize_pypi_name(name: &str) -> String {
 /// always a valid fix, just not necessarily the lowest one for the installed
 /// branch. Returns `None` when OSV lists no fixed version for our package.
 fn extract_fixed_version(spec: &PackageSpec, affected: &[OsvAffected]) -> Option<String> {
-    fn first_fixed(a: &OsvAffected) -> Option<String> {
+    affected_for(spec, affected).into_iter().find_map(|a| {
         a.ranges
             .iter()
             .flat_map(|r| r.events.iter())
             .find_map(|e| e.fixed.clone())
+    })
+}
+
+/// Severity for an OSV record: the GHSA rating when present, else the CVSS
+/// v3 base score computed from its vector, else MEDIUM.
+fn osv_severity(vuln: &OsvVulnerability) -> &'static str {
+    let ghsa = vuln
+        .database_specific
+        .as_ref()
+        .and_then(|d| d.get("severity"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_ascii_uppercase);
+    match ghsa.as_deref() {
+        Some("CRITICAL") => return "CRITICAL",
+        Some("HIGH") => return "HIGH",
+        Some("MODERATE") | Some("MEDIUM") => return "MEDIUM",
+        Some("LOW") => return "LOW",
+        _ => {}
     }
-    let names_our_pkg = |a: &OsvAffected| {
-        a.package.as_ref().is_some_and(|p| {
-            p.ecosystem.eq_ignore_ascii_case(spec.ecosystem)
-                && pkg_names_match(spec.ecosystem, &p.name, &spec.name)
-        })
-    };
-    // If the advisory explicitly names our package, trust only those entries so
-    // a sibling package's fix never leaks in. Only when nothing names our
-    // package do we fall back to entries with no package object, which OSV
-    // occasionally omits.
-    if affected.iter().any(&names_our_pkg) {
-        return affected
-            .iter()
-            .filter(|a| names_our_pkg(a))
-            .find_map(first_fixed);
-    }
-    affected
+    // Prefer a v3 vector; a v4 or v2 vector has a different formula.
+    let v3 = vuln
+        .severity
         .iter()
-        .filter(|a| a.package.is_none())
-        .find_map(first_fixed)
+        .filter(|s| s.severity_type == "CVSS_V3")
+        .find_map(|s| cvss3_base_score(&s.score));
+    if let Some(score) = v3 {
+        return severity_label_for_score(score);
+    }
+    let cvss = vuln
+        .severity
+        .iter()
+        .find(|s| s.severity_type.starts_with("CVSS"))
+        .map(|s| s.score.as_str())
+        .unwrap_or("unknown");
+    severity_label_for_cvss(cvss)
+}
+
+/// CVSS v3.0 / v3.1 base score from a vector such as
+/// `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H` (FIRST spec, section 7).
+/// `None` when the vector is not v3 or lacks a base metric.
+fn cvss3_base_score(vector: &str) -> Option<f64> {
+    let mut parts = vector.trim().split('/');
+    if !matches!(parts.next(), Some("CVSS:3.0" | "CVSS:3.1")) {
+        return None;
+    }
+    let metrics: std::collections::HashMap<&str, &str> =
+        parts.filter_map(|p| p.split_once(':')).collect();
+    let m = |k: &str| metrics.get(k).copied();
+    let changed = match m("S")? {
+        "U" => false,
+        "C" => true,
+        _ => return None,
+    };
+    let av = match m("AV")? {
+        "N" => 0.85,
+        "A" => 0.62,
+        "L" => 0.55,
+        "P" => 0.2,
+        _ => return None,
+    };
+    let ac = match m("AC")? {
+        "L" => 0.77,
+        "H" => 0.44,
+        _ => return None,
+    };
+    let pr = match (m("PR")?, changed) {
+        ("N", _) => 0.85,
+        ("L", false) => 0.62,
+        ("L", true) => 0.68,
+        ("H", false) => 0.27,
+        ("H", true) => 0.5,
+        _ => return None,
+    };
+    let ui = match m("UI")? {
+        "N" => 0.85,
+        "R" => 0.62,
+        _ => return None,
+    };
+    let cia = |k: &str| match m(k) {
+        Some("H") => Some(0.56),
+        Some("L") => Some(0.22),
+        Some("N") => Some(0.0),
+        _ => None,
+    };
+    let iss = 1.0 - (1.0 - cia("C")?) * (1.0 - cia("I")?) * (1.0 - cia("A")?);
+    let impact = if changed {
+        7.52 * (iss - 0.029) - 3.25 * (iss - 0.02_f64).powi(15)
+    } else {
+        6.42 * iss
+    };
+    if impact <= 0.0 {
+        return Some(0.0);
+    }
+    let exploitability = 8.22 * av * ac * pr * ui;
+    let raw = if changed {
+        1.08 * (impact + exploitability)
+    } else {
+        impact + exploitability
+    };
+    Some(roundup(raw.min(10.0)))
+}
+
+/// CVSS v3.1 `Roundup`: smallest one-decimal number >= x, computed on
+/// integers to avoid float error (spec appendix A).
+fn roundup(x: f64) -> f64 {
+    let int_input = (x * 100_000.0).round() as i64;
+    if int_input % 10_000 == 0 {
+        int_input as f64 / 100_000.0
+    } else {
+        ((int_input / 10_000) + 1) as f64 / 10.0
+    }
+}
+
+fn severity_label_for_score(n: f64) -> &'static str {
+    match n {
+        n if n >= 9.0 => "CRITICAL",
+        n if n >= 7.0 => "HIGH",
+        n if n >= 4.0 => "MEDIUM",
+        _ => "LOW",
+    }
 }
 
 /// Map a CVSS score string (e.g. "9.8", "CVSS:3.1/AV:N/...") to a coarse
@@ -848,6 +993,124 @@ mod tests {
         }
         assert!(!is_malicious_finding(&cve));
         assert_eq!(cve.rule_name, "VulnerableDependency");
+    }
+
+    fn osv(v: serde_json::Value) -> OsvVulnerability {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn npm(version: Option<&str>) -> PackageSpec {
+        PackageSpec {
+            ecosystem: "npm",
+            name: "pkg".to_string(),
+            version: version.map(str::to_string),
+        }
+    }
+
+    fn ranges(events: serde_json::Value) -> serde_json::Value {
+        serde_json::json!([{ "package": { "name": "pkg", "ecosystem": "npm" },
+            "ranges": [{ "type": "SEMVER", "events": events }] }])
+    }
+
+    #[test]
+    fn unpinned_launch_drops_advisories_fixed_in_a_release() {
+        let fixed = osv(serde_json::json!({ "id": "GHSA-fixd-0000-0000",
+            "affected": ranges(serde_json::json!([{ "introduced": "0" }, { "fixed": "1.2.3" }])) }));
+        let open = osv(serde_json::json!({ "id": "GHSA-open-0000-0000",
+            "affected": ranges(serde_json::json!([{ "introduced": "1.0.0" }])) }));
+        let last = osv(serde_json::json!({ "id": "GHSA-last-0000-0000",
+            "affected": ranges(serde_json::json!([{ "introduced": "0" }, { "last_affected": "2.0.0" }])) }));
+        let ids = |spec: &PackageSpec, vulns: Vec<OsvVulnerability>| -> Vec<String> {
+            findings_for(spec, vulns)
+                .into_iter()
+                .filter_map(|f| f.matched_text)
+                .collect()
+        };
+        assert_eq!(
+            ids(&npm(None), vec![fixed, open, last]),
+            vec!["GHSA-open-0000-0000", "GHSA-last-0000-0000"]
+        );
+        // A pinned launch keeps every record OSV returns for that version.
+        let fixed = osv(serde_json::json!({ "id": "GHSA-fixd-0000-0000",
+            "affected": ranges(serde_json::json!([{ "introduced": "0" }, { "fixed": "1.2.3" }])) }));
+        assert_eq!(
+            ids(&npm(Some("1.0.0")), vec![fixed]),
+            vec!["GHSA-fixd-0000-0000"]
+        );
+        // A fix for a sibling package in the same advisory doesn't count.
+        let sibling = osv(
+            serde_json::json!({ "id": "GHSA-sibl-0000-0000", "affected": [
+            { "package": { "name": "other", "ecosystem": "npm" },
+              "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.0.0" }] }] },
+            { "package": { "name": "pkg", "ecosystem": "npm" },
+              "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }] }] }
+        ] }),
+        );
+        assert_eq!(ids(&npm(None), vec![sibling]), vec!["GHSA-sibl-0000-0000"]);
+    }
+
+    #[test]
+    fn malicious_package_hides_its_other_advisories() {
+        let mal = osv(serde_json::json!({ "id": "MAL-2025-19413",
+            "affected": ranges(serde_json::json!([{ "introduced": "0" }])) }));
+        let ghsa = osv(serde_json::json!({ "id": "GHSA-38hx-3542-8fh3",
+            "summary": "Malicious code in electorn",
+            "affected": ranges(serde_json::json!([{ "introduced": "0" }])) }));
+        let found = findings_for(&npm(None), vec![ghsa, mal]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].rule_name, MALICIOUS_DEPENDENCY_RULE);
+        assert_eq!(found[0].matched_text.as_deref(), Some("MAL-2025-19413"));
+    }
+
+    #[test]
+    fn severity_prefers_ghsa_rating_then_cvss3_vector() {
+        let sev = |v: serde_json::Value| osv_severity(&osv(v));
+        assert_eq!(
+            sev(
+                serde_json::json!({ "id": "a", "database_specific": { "severity": "MODERATE" },
+                "severity": [{ "type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }] })
+            ),
+            "MEDIUM"
+        );
+        assert_eq!(
+            sev(serde_json::json!({ "id": "b", "database_specific": { "severity": "HIGH" } })),
+            "HIGH"
+        );
+        assert_eq!(
+            sev(serde_json::json!({ "id": "c",
+                "severity": [{ "type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }] })),
+            "CRITICAL"
+        );
+        assert_eq!(
+            sev(serde_json::json!({ "id": "d",
+                "severity": [{ "type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:N/A:N" }] })),
+            "MEDIUM"
+        );
+        // v4 vector, no rating: unknown, falls back to MEDIUM.
+        assert_eq!(
+            sev(serde_json::json!({ "id": "e",
+                "severity": [{ "type": "CVSS_V4", "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N" }] })),
+            "MEDIUM"
+        );
+        assert_eq!(sev(serde_json::json!({ "id": "f" })), "MEDIUM");
+    }
+
+    #[test]
+    fn cvss3_base_scores_match_the_spec_calculator() {
+        for (vector, want) in [
+            ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
+            ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+            ("CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1),
+            ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H", 7.5),
+            ("CVSS:3.0/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", 7.8),
+            ("CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N", 2.0),
+            ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N", 0.0),
+        ] {
+            assert_eq!(cvss3_base_score(vector), Some(want), "{vector}");
+        }
+        assert_eq!(cvss3_base_score("CVSS:3.1/AV:N/AC:L"), None);
+        assert_eq!(cvss3_base_score("CVSS:4.0/AV:N"), None);
+        assert_eq!(cvss3_base_score("9.8"), None);
     }
 
     #[test]

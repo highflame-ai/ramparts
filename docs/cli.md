@@ -164,6 +164,12 @@ Options:
                                   checked-in repo of IDE configs in CI.
       --only <KINDS>              Restrict scan to a subset of artifact kinds
                                   (tools, prompts, resources)
+      --trusted-llm-host <HOST>   AI gateway host accepted as a model base URL
+                                  (ANTHROPIC_BASE_URL etc.) in the user's own
+                                  agent settings (~/.claude, ~/.gemini, ~/.cursor,
+                                  ~/.codex). Repeatable. Project settings are
+                                  still reported. Also RAMPARTS_TRUSTED_LLM_HOSTS
+                                  (comma-separated). gateway.highflame.ai is built in.
   -h, --help                      Print help information
 ```
 
