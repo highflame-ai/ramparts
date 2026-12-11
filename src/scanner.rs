@@ -2058,7 +2058,11 @@ impl MCPScanner {
                 }
             }
 
-            format!("{:x}", hasher.finalize())
+            hasher
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         }
 
         /// Baselines written by the old `DefaultHasher` scheme are 16 hex

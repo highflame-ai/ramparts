@@ -61,7 +61,7 @@ futures = "0.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_yaml = "0.9"
-sha2 = "0.10"
+sha2 = "0.11"
 schemars = "1"
 
 # Logging
@@ -70,7 +70,7 @@ tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 
 # Error handling
 anyhow = "1.0"
-thiserror = "1.0"
+thiserror = "2.0"
 
 # URL parsing
 url = "2.4"
@@ -87,25 +87,25 @@ unicode-normalization = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 
 # Table formatting for output
-tabled = "0.20"
+tabled = "0.22"
 
 # Configuration
-config = "0.14"
+config = "0.15"
 
 # Directory handling
-dirs = "5.0"
+dirs = "7.0"
 
 # File pattern matching for dynamic YARA rules
 glob = { version = "0.3", optional = true }
 
 # Color output
-colored = "2.0"
-spinners = "4.1.1"
+colored = "3.1"
+spinners = "5.0.0"
 
 # Web framework for microservice
-axum = { version = "0.7", features = ["macros"] }
-tower-http = { version = "0.5", features = ["cors", "trace"] }
-tower = "0.4"
+axum = { version = "0.8", features = ["macros"] }
+tower-http = { version = "0.7", features = ["cors", "trace"] }
+tower = "0.5"
 
 # JSON-RPC handling for microservice
 jsonrpc-core = "18.0"
@@ -130,7 +130,7 @@ rmcp = { version = "3.11", features = [
 ] }
 
 # Random number generation for request IDs
-rand = "0.9"
+rand = "0.10"
 
 # Pulled in transitively via reqwest 0.13 / hyper-rustls; we declare it
 # directly so we can install the process-wide CryptoProvider explicitly at

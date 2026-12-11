@@ -18,7 +18,7 @@ serde_yaml = "0.9"
 
 # Error handling
 anyhow = "1.0"
-thiserror = "1.0"
+thiserror = "2.0"
 
 # Logging
 tracing = "0.1"
@@ -53,4 +53,4 @@ rmcp = { version = "3.11", features = [
 ] }
 
 # File system operations
-dirs = "5.0"
+dirs = "7.0"
