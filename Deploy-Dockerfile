@@ -8,8 +8,13 @@ WORKDIR /app
 COPY target/release/ramparts /app/
 COPY config.yaml /app/
 
+# OS_PATCH_DATE changes daily when set by the build, so this layer re-runs and
+# picks up Ubuntu security fixes instead of reusing a stale cached one.
+ARG OS_PATCH_DATE
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
     && groupadd -g ${APP_ID} ${APP_USER} \
     && useradd -u ${APP_ID} -g ${APP_USER} -m -s /bin/bash ${APP_USER} \
     && chown -R ${APP_USER}:${APP_USER} /app
