@@ -96,7 +96,11 @@ pub fn fingerprint_fields(fields: &[(&str, &str)]) -> String {
         hasher.update(value.as_bytes());
         hasher.update(b"\x1e");
     }
-    format!("{:x}", hasher.finalize())
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
 }
 
 fn drift_finding(
