@@ -45,10 +45,10 @@ yara-x-scanning = ["yara-x", "glob"]
 
 [dependencies]
 # CLI argument parsing
-clap = { version = "4.4", features = ["derive"] }
+clap = { version = "4.6", features = ["derive"] }
 
 # Async runtime
-tokio = { version = "1.35", features = ["full"] }
+tokio = { version = "1.54", features = ["full"] }
 
 # HTTP client
 reqwest = { version = "0.13", features = ["json", "rustls", "stream"], default-features = false }
@@ -59,24 +59,24 @@ futures = "0.3"
 
 # JSON handling
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"  # RUSTSEC-2026-0649/0650/0659 fixed in 1.0.157
 serde_yaml = "0.9"
 sha2 = "0.11"
 schemars = "1"
 
 # Logging
 tracing = "0.1"
-tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 # Error handling
 anyhow = "1.0"
 thiserror = "2.0"
 
 # URL parsing
-url = "2.4"
+url = "2.5"
 
 # Regular expressions for environment variable expansion
-regex = "1.10"
+regex = "1.13"
 
 # NFKC folding for the evasion-resistant rescan pass (normalize.rs):
 # collapses fullwidth/mathematical-alphanumeric homoglyphs so YARA
@@ -109,12 +109,12 @@ tower = "0.5"
 
 # JSON-RPC handling for microservice
 jsonrpc-core = "18.0"
-# yara-x 1.24 depends on wasmtime 48.0.10 and zip 9.8, which carry the
-# RustSec fixes the old git pin was working around.
-yara-x = { version = "1.24", optional = true }
+# yara-x pulls in wasmtime; Cargo.lock must stay on wasmtime >= 48.0.11
+# (RUSTSEC-2026-0633..0648). `cargo audit` in CI enforces this.
+yara-x = { version = "1.25", optional = true }
 
 # Official Rust MCP SDK
-rmcp = { version = "3.11", features = [
+rmcp = { version = "3.13", features = [
     "client",
     "server",
     "macros",
@@ -161,4 +161,4 @@ chrono = "0.4"
 
 [dev-dependencies]
 tokio-test = "0.4"
-tempfile = "3.8"
+tempfile = "3.27"
