@@ -39,11 +39,11 @@ jobs:
         id: validate_tag
         shell: bash
         run: |-
-          if [[ "${{ env.RELEASE_NAME }}" =~ ${{ env.REGEX_PATTERN }} ]] ; then
-            echo "Valid version format: ${{ env.RELEASE_NAME }}"
+          if [[ "${RELEASE_NAME}" =~ ${REGEX_PATTERN} ]] ; then
+            echo "Valid version format: ${RELEASE_NAME}"
           else
-            echo "Invalid version format: ${{ env.RELEASE_NAME }}"
-            echo "Expected bare semver (X.Y.Z); got: ${{ env.RELEASE_NAME }}"
+            echo "Invalid version format: ${RELEASE_NAME}"
+            echo "Expected bare semver (X.Y.Z); got: ${RELEASE_NAME}"
             exit 1
           fi
 
@@ -76,8 +76,9 @@ jobs:
       - name: Trigger private repo workflow
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
-          gh workflow run ${{ env.CICD_WORKFLOW }} \
-            --repo ${{ github.repository_owner }}/${{ env.DEVOPS_REPO }} \
-            --ref ${{ env.DEVOPS_BRANCH }} \
-            -f RELEASE_VER=${{ github.event.release.tag_name || github.ref_name }}
+          gh workflow run "${CICD_WORKFLOW}" \
+            --repo "${GITHUB_REPOSITORY_OWNER}/${DEVOPS_REPO}" \
+            --ref "${DEVOPS_BRANCH}" \
+            -f RELEASE_VER="${RELEASE_TAG}"

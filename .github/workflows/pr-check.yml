@@ -79,7 +79,7 @@ jobs:
 
       - name: Check code without building
         run: |
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
             cargo check --no-default-features
           else
             cargo check --all-features
@@ -102,7 +102,7 @@ jobs:
       # yara-x feature requires platform-specific YARA bindings.
       - name: Run Clippy linter (strict)
         run: |
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
             cargo clippy --no-default-features --all-targets -- -D warnings -D unused
           else
             cargo clippy --all-features --all-targets -- -D warnings -D unused
@@ -162,7 +162,7 @@ jobs:
 
       - name: Run tests
         run: |
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
             cargo test --no-default-features
           else
             cargo test --all-features
@@ -172,7 +172,7 @@ jobs:
       - name: Run tests with coverage
         run: |
           cargo install cargo-tarpaulin
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
             cargo tarpaulin --no-default-features --out Html --output-dir coverage
           else
             cargo tarpaulin --all-features --out Html --output-dir coverage
@@ -302,7 +302,7 @@ jobs:
 
       - name: Build release
         run: |
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
             cargo build --release --no-default-features
           else
             cargo build --release
@@ -311,7 +311,7 @@ jobs:
 
       - name: Build debug
         run: |
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
             cargo build --no-default-features
           else
             cargo build
@@ -376,13 +376,19 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-zigbuild-
 
       - name: Build release binary
-        run: cargo zigbuild --release --target ${{ matrix.crate_target }}.${GLIBC_FLOOR}
+        env:
+          MATRIX_CRATE_TARGET: ${{ matrix.crate_target }}
+        run: cargo zigbuild --release --target "${MATRIX_CRATE_TARGET}.${GLIBC_FLOOR}"
 
       - name: Check glibc floor
-        run: scripts/check-glibc-floor.sh target/${{ matrix.crate_target }}/release/ramparts "${GLIBC_FLOOR}"
+        env:
+          MATRIX_CRATE_TARGET: ${{ matrix.crate_target }}
+        run: scripts/check-glibc-floor.sh "target/${MATRIX_CRATE_TARGET}/release/ramparts" "${GLIBC_FLOOR}"
 
       - name: Smoke test the binary
-        run: target/${{ matrix.crate_target }}/release/ramparts --version
+        env:
+          MATRIX_CRATE_TARGET: ${{ matrix.crate_target }}
+        run: '"target/${MATRIX_CRATE_TARGET}/release/ramparts" --version'
 
       - name: Upload binary
         uses: actions/upload-artifact@v7

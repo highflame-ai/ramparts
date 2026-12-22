@@ -35,10 +35,10 @@ jobs:
       - name: Validate Manual Branch
         shell: bash
         run: |-
-          if [[ "${{ github.ref }}" == "refs/heads/${{ env.AUTHORIZED_BRANCH }}" ]] ; then
+          if [[ "${GITHUB_REF}" == "refs/heads/${AUTHORIZED_BRANCH}" ]] ; then
             echo "Proceeding"
           else
-            echo "${{ github.ref }} branch is not authorized to perform this action"
+            echo "${GITHUB_REF} branch is not authorized to perform this action"
             exit 1
           fi
 
@@ -55,10 +55,10 @@ jobs:
       - name: Setup Node configs
         shell: bash
         run: |-
-          if [[ -d ${{ env.DEVOPS_REPO }}/semantic-release ]] ; then
-            cp -rf ${{ env.DEVOPS_REPO }}/semantic-release/.releaserc.cjs ./
-            cp -rf ${{ env.DEVOPS_REPO }}/semantic-release/semantic-release-packages.txt ./
-            rm -rf ${{ env.DEVOPS_REPO }}
+          if [[ -d "${DEVOPS_REPO}/semantic-release" ]] ; then
+            cp -rf "${DEVOPS_REPO}/semantic-release/.releaserc.cjs" ./
+            cp -rf "${DEVOPS_REPO}/semantic-release/semantic-release-packages.txt" ./
+            rm -rf "${DEVOPS_REPO}"
           else
             echo "The required dir semantic-release is missing"
             exit 1
