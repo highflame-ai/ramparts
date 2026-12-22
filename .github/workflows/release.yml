@@ -29,11 +29,11 @@ jobs:
         id: validate_tag
         shell: bash
         run: |-
-          if [[ "${{ env.RELEASE_VERSION }}" =~ ${{ env.REGEX_PATTERN }} ]] ; then
-            echo "Valid version format: ${{ env.RELEASE_VERSION }}"
+          if [[ "${RELEASE_VERSION}" =~ ${REGEX_PATTERN} ]] ; then
+            echo "Valid version format: ${RELEASE_VERSION}"
           else
-            echo "Invalid version format: ${{ env.RELEASE_VERSION }}"
-            echo "Expected bare semver (X.Y.Z); got: ${{ env.RELEASE_VERSION }}"
+            echo "Invalid version format: ${RELEASE_VERSION}"
+            echo "Expected bare semver (X.Y.Z); got: ${RELEASE_VERSION}"
             exit 1
           fi
 
@@ -120,28 +120,31 @@ jobs:
       - name: Setting up Envs
         id: set_env
         shell: bash
+        env:
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_ARCH: ${{ matrix.arch }}
         run: |-
-          if [[ ${{ matrix.target }} == "ubuntu-24.04" && ${{ matrix.arch }} == "x86_64" ]] ; then
+          if [[ "${MATRIX_TARGET}" == "ubuntu-24.04" && "${MATRIX_ARCH}" == "x86_64" ]] ; then
             echo "crate_target=x86_64-unknown-linux-gnu" >> ${GITHUB_OUTPUT}
             echo "crate_release=ramparts-linux-x86_64" >> ${GITHUB_OUTPUT}
             echo "crate_ext=" >> ${GITHUB_OUTPUT}
-          elif [[ ${{ matrix.target }} == "windows-2022" && ${{ matrix.arch }} == "x86_64" ]] ; then
+          elif [[ "${MATRIX_TARGET}" == "windows-2022" && "${MATRIX_ARCH}" == "x86_64" ]] ; then
             echo "crate_target=x86_64-pc-windows-msvc" >> ${GITHUB_OUTPUT}
             echo "crate_release=ramparts-windows-x86_64.exe" >> ${GITHUB_OUTPUT}
             echo "crate_ext=.exe" >> ${GITHUB_OUTPUT}
-          elif [[ ${{ matrix.target }} == "macOS-15" && ${{ matrix.arch }} == "x86_64" ]] ; then
+          elif [[ "${MATRIX_TARGET}" == "macOS-15" && "${MATRIX_ARCH}" == "x86_64" ]] ; then
             echo "crate_target=x86_64-apple-darwin" >> ${GITHUB_OUTPUT}
             echo "crate_release=ramparts-macos-x86_64" >> ${GITHUB_OUTPUT}
             echo "crate_ext=" >> ${GITHUB_OUTPUT}
-          elif [[ ${{ matrix.target }} == "macOS-15" && ${{ matrix.arch }} == "aarch64" ]] ; then
+          elif [[ "${MATRIX_TARGET}" == "macOS-15" && "${MATRIX_ARCH}" == "aarch64" ]] ; then
             echo "crate_target=aarch64-apple-darwin" >> ${GITHUB_OUTPUT}
             echo "crate_release=ramparts-macos-aarch64" >> ${GITHUB_OUTPUT}
             echo "crate_ext=" >> ${GITHUB_OUTPUT}
-          elif [[ ${{ matrix.target }} == "ubuntu-24.04-arm" && ${{ matrix.arch }} == "aarch64" ]] ; then
+          elif [[ "${MATRIX_TARGET}" == "ubuntu-24.04-arm" && "${MATRIX_ARCH}" == "aarch64" ]] ; then
             echo "crate_target=aarch64-unknown-linux-gnu" >> ${GITHUB_OUTPUT}
             echo "crate_release=ramparts-linux-aarch64" >> ${GITHUB_OUTPUT}
             echo "crate_ext=" >> ${GITHUB_OUTPUT}
-          elif [[ ${{ matrix.target }} == "windows-11-arm" && ${{ matrix.arch }} == "aarch64" ]] ; then
+          elif [[ "${MATRIX_TARGET}" == "windows-11-arm" && "${MATRIX_ARCH}" == "aarch64" ]] ; then
             echo "crate_target=aarch64-pc-windows-msvc" >> ${GITHUB_OUTPUT}
             echo "crate_release=ramparts-windows-aarch64.exe" >> ${GITHUB_OUTPUT}
             echo "crate_ext=.exe" >> ${GITHUB_OUTPUT}
@@ -210,29 +213,39 @@ jobs:
         shell: bash
 
       - name: Build release binaries
+        env:
+          SET_ENV_CRATE_TARGET: ${{ steps.set_env.outputs.crate_target }}
         run: |
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
-            cargo build --release --target ${{ steps.set_env.outputs.crate_target }} --no-default-features
-          elif [[ "${{ runner.os }}" == "Linux" ]]; then
-            cargo zigbuild --release --target ${{ steps.set_env.outputs.crate_target }}.${GLIBC_FLOOR}
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            cargo build --release --target "${SET_ENV_CRATE_TARGET}" --no-default-features
+          elif [[ "${RUNNER_OS}" == "Linux" ]]; then
+            cargo zigbuild --release --target "${SET_ENV_CRATE_TARGET}.${GLIBC_FLOOR}"
           else
-            cargo build --release --target ${{ steps.set_env.outputs.crate_target }}
+            cargo build --release --target "${SET_ENV_CRATE_TARGET}"
           fi
         shell: bash
 
       - name: Check glibc floor (Linux)
         if: runner.os == 'Linux'
-        run: scripts/check-glibc-floor.sh target/${{ steps.set_env.outputs.crate_target }}/release/ramparts "${GLIBC_FLOOR}"
+        env:
+          SET_ENV_CRATE_TARGET: ${{ steps.set_env.outputs.crate_target }}
+        run: scripts/check-glibc-floor.sh "target/${SET_ENV_CRATE_TARGET}/release/ramparts" "${GLIBC_FLOOR}"
         shell: bash
 
       - name: Create release assets
+        env:
+          SET_ENV_CRATE_TARGET: ${{ steps.set_env.outputs.crate_target }}
+          SET_ENV_CRATE_EXT: ${{ steps.set_env.outputs.crate_ext }}
+          SET_ENV_CRATE_RELEASE: ${{ steps.set_env.outputs.crate_release }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_ARCH: ${{ matrix.arch }}
         run: |
           mkdir -p release
-          cp target/${{ steps.set_env.outputs.crate_target }}/release/ramparts${{ steps.set_env.outputs.crate_ext }} release/${{ steps.set_env.outputs.crate_release }}
+          cp "target/${SET_ENV_CRATE_TARGET}/release/ramparts${SET_ENV_CRATE_EXT}" "release/${SET_ENV_CRATE_RELEASE}"
 
           # Create checksums
           cd release
-          sha256sum * > ${{ matrix.target }}-${{ matrix.arch }}_checksums.txt
+          sha256sum * > "${MATRIX_TARGET}-${MATRIX_ARCH}_checksums.txt"
         shell: bash
 
       - name: Create APP token
@@ -248,20 +261,23 @@ jobs:
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          SET_ENV_CRATE_RELEASE: ${{ steps.set_env.outputs.crate_release }}
         shell: bash
         run: |
           gh release upload \
             "${RELEASE_VERSION}" \
-            "./release/${{ steps.set_env.outputs.crate_release }}"
+            "./release/${SET_ENV_CRATE_RELEASE}"
 
       - name: Upload checksums
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_ARCH: ${{ matrix.arch }}
         shell: bash
         run: |
           gh release upload \
             "${RELEASE_VERSION}" \
-            "./release/${{ matrix.target }}-${{ matrix.arch }}_checksums.txt"
+            "./release/${MATRIX_TARGET}-${MATRIX_ARCH}_checksums.txt"
 
       # - name: Upload release assets
       #   uses: actions/upload-release-asset@v1
