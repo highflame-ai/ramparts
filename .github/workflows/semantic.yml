@@ -9,7 +9,7 @@ env:
   DEVOPS_BRANCH: "main"
   RELEASE_ASSETS: "Cargo.toml,common/Cargo.toml,Cargo.lock"
   UPDATE_VERSION_SCRIPT: "./update-version.sh"
-  NODE_VER: 22
+  NODE_VER: 26
 
 jobs:
   highflame-semantic-release:
