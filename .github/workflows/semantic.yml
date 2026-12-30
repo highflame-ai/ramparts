@@ -26,7 +26,7 @@ jobs:
           owner: ${{ github.repository_owner }}
 
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           token: ${{ steps.token.outputs.token }}
           fetch-depth: 0
@@ -43,7 +43,7 @@ jobs:
           fi
 
       - name: DevOps Repository Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: "${{ github.repository_owner }}/${{ env.DEVOPS_REPO }}"
           token: ${{ steps.token.outputs.token }}
@@ -65,7 +65,7 @@ jobs:
           fi
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VER }}
 

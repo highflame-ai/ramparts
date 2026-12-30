@@ -48,7 +48,7 @@ yara-x-scanning = ["yara-x", "glob"]
 clap = { version = "4.6", features = ["derive"] }
 
 # Async runtime
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 
 # HTTP client
 reqwest = { version = "0.13", features = ["json", "rustls", "stream"], default-features = false }
@@ -66,7 +66,7 @@ schemars = "1"
 
 # Logging
 tracing = "0.1"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
 # Error handling
 anyhow = "1.0"
@@ -109,12 +109,12 @@ tower = "0.5"
 
 # JSON-RPC handling for microservice
 jsonrpc-core = "18.0"
-# yara-x pulls in wasmtime; Cargo.lock must stay on wasmtime >= 48.0.11
-# (RUSTSEC-2026-0633..0648). `cargo audit` in CI enforces this.
+# yara-x pulls in wasmtime; Cargo.lock must stay on wasmtime >= 48.0.12
+# (RUSTSEC-2026-0691..0693). `cargo audit` in CI enforces this.
 yara-x = { version = "1.25", optional = true }
 
 # Official Rust MCP SDK
-rmcp = { version = "3.13", features = [
+rmcp = { version = "3.17", features = [
     "client",
     "server",
     "macros",

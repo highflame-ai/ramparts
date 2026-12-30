@@ -24,20 +24,20 @@ thiserror = "2.0"
 tracing = "0.1"
 
 # Utilities
-uuid = { version = "1.29", features = ["v4", "serde"] }
+uuid = { version = "1.30", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 url = "2.5"
 regex = "1.13"
 
 # Async utilities
 async-trait = "0.1"
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 
 # HTTP client
 reqwest = { version = "0.13", features = ["json", "rustls", "stream"], default-features = false }
 
 # Official Rust MCP SDK
-rmcp = { version = "3.13", features = [
+rmcp = { version = "3.17", features = [
     "client",
     "server",
     "macros",

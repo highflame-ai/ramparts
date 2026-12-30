@@ -27,8 +27,8 @@ RUN apt-get update && apt-get install -y \
     && ln -sf /usr/bin/python3.12 /usr/bin/python3 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js 20 LTS and npm (cached layer)
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+# Install Node.js 26 LTS and npm (cached layer)
+RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
     && apt-get install -y nodejs \
     && npm install -g npm@latest \
     && rm -rf /var/lib/apt/lists/*
@@ -40,10 +40,10 @@ RUN npm install -g \
     @types/node \
     && npm cache clean --force
 
-# Install Go 1.21 (cached layer)
-RUN wget https://go.dev/dl/go1.21.6.linux-amd64.tar.gz \
-    && tar -C /usr/local -xzf go1.21.6.linux-amd64.tar.gz \
-    && rm go1.21.6.linux-amd64.tar.gz
+# Install Go 1.27 (cached layer)
+RUN wget https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
+    && tar -C /usr/local -xzf go1.27.5.linux-amd64.tar.gz \
+    && rm go1.27.5.linux-amd64.tar.gz
 ENV PATH="/usr/local/go/bin:${PATH}"
 
 # Install Java 21 LTS (OpenJDK) (cached layer)
@@ -59,12 +59,12 @@ RUN JAVA_HOME_PATH=$(find /usr/lib/jvm -name "java-21-openjdk-*" -type d | head 
 ENV JAVA_HOME="/usr/lib/jvm/java-21-openjdk-arm64"
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 
-# Install .NET 8 LTS (cached layer)
+# Install .NET 10 LTS (cached layer)
 RUN wget https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb \
     && dpkg -i packages-microsoft-prod.deb \
     && rm packages-microsoft-prod.deb \
     && apt-get update \
-    && apt-get install -y dotnet-sdk-8.0 \
+    && apt-get install -y dotnet-sdk-10.0 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install PHP 8.3 with Composer (cached layer)
