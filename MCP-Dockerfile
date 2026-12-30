@@ -27,8 +27,8 @@ RUN apt-get update && apt-get install -y \
     && ln -sf /usr/bin/python3.12 /usr/bin/python3 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js 20 LTS and npm (cached layer)
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+# Install Node.js 26 LTS and npm (cached layer)
+RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
     && apt-get install -y nodejs \
     && npm install -g npm@latest \
     && rm -rf /var/lib/apt/lists/*
@@ -40,10 +40,11 @@ RUN npm install -g \
     @types/node \
     && npm cache clean --force
 
-# Install Go 1.21 (cached layer)
-RUN wget https://go.dev/dl/go1.21.6.linux-amd64.tar.gz \
-    && tar -C /usr/local -xzf go1.21.6.linux-amd64.tar.gz \
-    && rm go1.21.6.linux-amd64.tar.gz
+# Install Go 1.27 (cached layer)
+RUN GO_TARBALL="go1.27.5.linux-$(dpkg --print-architecture).tar.gz" \
+    && wget "https://go.dev/dl/${GO_TARBALL}" \
+    && tar -C /usr/local -xzf "${GO_TARBALL}" \
+    && rm "${GO_TARBALL}"
 ENV PATH="/usr/local/go/bin:${PATH}"
 
 # Install Java 21 LTS (OpenJDK) (cached layer)
@@ -52,19 +53,17 @@ RUN apt-get update && apt-get install -y \
     maven \
     gradle \
     && rm -rf /var/lib/apt/lists/*
-# Set JAVA_HOME dynamically based on architecture
-RUN JAVA_HOME_PATH=$(find /usr/lib/jvm -name "java-21-openjdk-*" -type d | head -1) && \
-    echo "export JAVA_HOME=${JAVA_HOME_PATH}" >> /etc/environment && \
-    echo "export PATH=\${JAVA_HOME}/bin:\${PATH}" >> /etc/environment
-ENV JAVA_HOME="/usr/lib/jvm/java-21-openjdk-arm64"
+# The JDK path ends in the architecture; link it so JAVA_HOME works on both
+RUN ln -s "java-21-openjdk-$(dpkg --print-architecture)" /usr/lib/jvm/java-21-openjdk
+ENV JAVA_HOME="/usr/lib/jvm/java-21-openjdk"
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 
-# Install .NET 8 LTS (cached layer)
+# Install .NET 10 LTS (cached layer)
 RUN wget https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb \
     && dpkg -i packages-microsoft-prod.deb \
     && rm packages-microsoft-prod.deb \
     && apt-get update \
-    && apt-get install -y dotnet-sdk-8.0 \
+    && apt-get install -y dotnet-sdk-10.0 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install PHP 8.3 with Composer (cached layer)
@@ -98,6 +97,8 @@ WORKDIR /app
 
 # Copy dependency files first for better caching
 COPY Cargo.toml Cargo.lock* ./
+# Workspace member: cargo cannot load the manifest without it
+COPY common ./common
 
 # Create dummy main.rs to cache dependencies
 RUN mkdir src && echo "fn main() {}" > src/main.rs
@@ -109,8 +110,9 @@ COPY rules ./rules
 COPY assets ./assets
 COPY build.rs ./
 
-# Build the actual application
-RUN cargo build --release
+# Build the actual application. COPY keeps the host mtime, so touch main.rs or
+# cargo may keep the dummy build.
+RUN touch src/main.rs && cargo build --release
 
 # Stage 3: Final runtime stage
 FROM runtime-base
