@@ -16,9 +16,10 @@ mod integration_tests;
 mod mcp_client;
 mod mcp_server;
 mod net_policy;
+#[cfg(any(test, feature = "yara-x-scanning"))]
 mod normalize;
 mod osv;
-#[cfg(test)]
+#[cfg(all(test, feature = "yara-x-scanning"))]
 mod rule_eval;
 mod sarif;
 mod scanner;

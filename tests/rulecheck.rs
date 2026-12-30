@@ -10,6 +10,8 @@
 //! The loader now treats a compile failure as a hard error. This test catches
 //! it one step earlier, at CI time, and names the offending file.
 
+#![cfg(feature = "yara-x-scanning")]
+
 #[test]
 fn every_rule_file_compiles_and_defines_at_least_one_rule() {
     let mut failures = Vec::new();

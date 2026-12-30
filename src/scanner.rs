@@ -267,11 +267,13 @@ fn server_declares(server_info: Option<&MCPServerInfo>, capability: &str) -> boo
     }
 }
 
+#[cfg(any(test, feature = "yara-x-scanning"))]
 fn is_yara_available(config_enabled: bool) -> bool {
     config_enabled && cfg!(feature = "yara-x-scanning")
 }
 
 /// Print friendly message about YARA installation
+#[cfg(any(test, feature = "yara-x-scanning"))]
 fn print_yara_install_message() {
     println!("📋 YARA-X Scanning Disabled");
     println!();
@@ -420,11 +422,13 @@ pub struct RuleMetadata {
 
 impl ThreatRules {
     /// Creates a new threat rules engine with rules from the specified directory
+    #[cfg(any(test, feature = "yara-x-scanning"))]
     pub fn new(rules_dir: &str) -> Result<Self> {
         Self::with_config(rules_dir, true)
     }
 
     /// Creates a new threat rules engine with optional YARA support based on config
+    #[cfg(any(test, feature = "yara-x-scanning"))]
     pub fn with_config(rules_dir: &str, enable_yara: bool) -> Result<Self> {
         if !is_yara_available(enable_yara) {
             if enable_yara {
@@ -504,6 +508,7 @@ impl ThreatRules {
     }
 
     /// Creates a disabled threat rules engine (no rule loading)
+    #[cfg(any(test, feature = "yara-x-scanning"))]
     fn new_disabled(rules_dir: &str) -> Self {
         let start_time = std::time::Instant::now();
         Self {
@@ -537,7 +542,7 @@ impl ThreatRules {
     }
 
     /// Fallback for when YARA feature is not available
-    #[cfg(not(feature = "yara-x-scanning"))]
+    #[cfg(all(test, not(feature = "yara-x-scanning")))]
     fn new_enabled(_rules_dir: &str) -> Result<Self> {
         Err(anyhow!("YARA-X scanning feature is not available"))
     }
@@ -891,7 +896,10 @@ impl YaraScanner {
             };
 
             #[cfg(not(feature = "yara-x-scanning"))]
-            let enhanced_matches: Vec<YaraMatchInfo> = Vec::new();
+            let enhanced_matches: Vec<YaraMatchInfo> = {
+                let _ = (phase, &item_text, &context);
+                Vec::new()
+            };
 
             if !enhanced_matches.is_empty() {
                 warn!(
