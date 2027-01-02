@@ -147,13 +147,18 @@ In addition to running every existing rule against skill bodies,
 the parser emits skill-specific findings the live-MCP pipeline
 can't produce. These split into the groups below.
 
-**Skill-targeted YARA rules over the body content (10 rules)**:
+**Skill-targeted YARA rules over the body content (11 rules)**:
 
 - `PromptInjectionSignature`, `UnicodeSteganography`,
   `CoerciveInjection`, `IndirectPromptInjection` — the four classic
   prompt-injection classes adapted for skill prose.
 - `CovertExfiltration` — an embedded instruction to send data offsite
   while concealing it from the user (concealment is the discriminator).
+- `SkillInlineCommandMacro` — Claude Code `` !`command` `` preprocessing
+  macros in `SKILL.md` or a bundled reference file. The command runs when
+  the agent loads the file and its stdout is spliced into the prompt
+  before the model reads it, so the macro is a load-time command sink
+  on its own.
 - `AutonomyAbuse` — skip-confirmation, override-user, infinite-retry,
   self-modification, privilege-escalation language.
 - `CapabilityInflation` — keyword stuffing, "use this first" priority
@@ -392,7 +397,7 @@ existing one, so previously-tagged findings stay interpretable.
 
 | ID | Category | Example ramparts findings |
 |---|---|---|
-| AST01 | Malicious Skills | `PromptInjectionSignature`, `CovertExfiltration`, `SkillCredentialHarvesting`, `SkillSystemManipulation`, malware/webshell/cryptominer IOCs, `AgentIdentityFileWrite` |
+| AST01 | Malicious Skills | `PromptInjectionSignature`, `CovertExfiltration`, `SkillInlineCommandMacro`, `SkillCredentialHarvesting`, `SkillSystemManipulation`, malware/webshell/cryptominer IOCs, `AgentIdentityFileWrite` |
 | AST02 | Supply Chain Compromise | `VulnerableDependency`, `UndeclaredNetworkEgress` |
 | AST03 | Over-Privileged Skills | `OverbroadAllowedTools`, `DataExfiltrationGrant`, `AutonomyAbuse`, `SkillSensitiveFileReference`, `AgentIdentityFileWrite` |
 | AST04 | Insecure Metadata | `Agentskills*` validation, `CapabilityInflation`, `VagueSkillTrigger`, `GenericSkillTrigger`, `UnsafeYamlDeserialization`, `BrandImpersonation`, `JsonPrototypePollution` |
