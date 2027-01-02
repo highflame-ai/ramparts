@@ -258,6 +258,10 @@ pub fn tags_for_yara_rule(rule_name: &str) -> Vec<OwaspTag> {
         "SkillSensitiveFileReference" => vec![OwaspTag::new("MCP06"), OwaspTag::new("MCP09")],
         "SkillNameCollision" => vec![OwaspTag::new("MCP02"), OwaspTag::new("MCP03")],
         "SkillEmbeddedPayload" => vec![OwaspTag::new("MCP01"), OwaspTag::new("MCP10")],
+        // !`cmd` macro in a skill body: runs a command at load time through
+        // excessive agency (MCP03) and is shell injection into the prompt
+        // pipeline (MCP07).
+        "SkillInlineCommandMacro" => vec![OwaspTag::new("MCP03"), OwaspTag::new("MCP07")],
 
         // agentskills.io spec-validation findings — all map to MCP02
         // (supply chain / hidden behavior). A bundle whose name doesn't
@@ -299,6 +303,7 @@ pub fn ast_tags_for_rule(rule_name: &str) -> Vec<OwaspTag> {
         | "CoerciveInjection"
         | "CovertExfiltration"
         | "SkillEmbeddedPayload"
+        | "SkillInlineCommandMacro"
         | "SkillCredentialHarvesting"
         | "SkillToolChainingExfiltration"
         | "SkillSystemManipulation"
@@ -456,6 +461,7 @@ mod tests {
             "UnicodeSteganography",
             "CoerciveInjection",
             "IndirectPromptInjection",
+            "SkillInlineCommandMacro",
             "AutonomyAbuse",
             "CapabilityInflation",
             "SkillCredentialHarvesting",

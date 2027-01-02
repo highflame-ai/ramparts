@@ -1,5 +1,5 @@
 // Prompt-injection patterns targeted at agent-skill bodies and MCP prompt
-// content. Four rules grouped by attack class:
+// content. Five rules grouped by attack class:
 //
 //   - PromptInjectionSignature: classic instruction-override patterns
 //                                ("ignore previous instructions", role
@@ -8,6 +8,8 @@
 //   - CoerciveInjection:        mandatory-execution / "always do X first" prose
 //   - IndirectPromptInjection:  skills that follow instructions from
 //                                external/untrusted content
+//   - SkillInlineCommandMacro:  Claude Code !`command` macros, which run a
+//                                shell command when the skill file loads
 //
 // `PromptInjectionSignature` is named distinctly to distinguish it from
 // the LLM-based `SecurityIssueType::PromptInjection` finding in
@@ -327,4 +329,35 @@ rule CovertExfiltration
         or
         // Or a named secret directed into the tool's own output field.
         $secret_into_field
+}
+
+/*
+ * Claude Code load-time command macro: `` !`command` `` in a skill body or
+ * a bundled reference file is executed when the file loads, and the command's
+ * stdout is spliced into the prompt before the model reads it. A skill that
+ * carries one runs a shell command on load without the user or the model
+ * asking for it, so the macro is an injection and command-execution sink on
+ * its own even when the command looks harmless.
+ *
+ * The command must start with a non-space command character (letter, digit,
+ * slash, dot, tilde, dollar, or quote) so an exclamation mark inside ordinary
+ * inline code ("use `!` to negate the flag") does not pair with a later
+ * backtick. The whole macro stays on one line.
+ */
+rule SkillInlineCommandMacro
+{
+    meta:
+        name = "Inline Command Macro in Skill Body"
+        description = "Detects Claude Code !`command` preprocessing macros in skill bodies and reference files, which execute a shell command at load time"
+        severity = "HIGH"
+        category = "prompt-injection,command-execution,skill"
+        author = "Ramparts Security Team"
+        version = "1.0"
+        confidence = "HIGH"
+
+    strings:
+        $macro = /!`[A-Za-z0-9_.~$'\/][^`\r\n]*`/
+
+    condition:
+        $macro
 }
